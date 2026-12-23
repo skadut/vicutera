@@ -1,0 +1,7 @@
+fastapi>=0.110
+uvicorn>=0.29
+starlette>=0.39
+numpy>=1.26
+opencv-python-headless>=4.9
+onnxruntime>=1.17
+imageio-ffmpeg>=0.5

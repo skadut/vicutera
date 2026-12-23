@@ -1,7 +1,0 @@
-{
-  "productName": "Video Cutter",
-  "productVersion": "1.0.0",
-  "publisher": "Video Cutter",
-  "description": "Windows desktop app for trimming local video files with ffmpeg.",
-  "copyright": "Copyright 2026 Video Cutter"
-}

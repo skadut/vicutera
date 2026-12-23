@@ -1,16 +1,20 @@
-# bundled ffmpeg binaries: ~80MB, never commit
-internal/media/bin/*.exe
-build/bin/
-*.exe
-*.syso
+.venv/
+data/
+__pycache__/
 
-frontend/node_modules/
-node_modules/
-.DS_Store
+# local handover notes
+handover/
 
-# markdown: scratch notes and the spec stay local; real docs ship
+# match videos: private and large
+video-demo/
+
+# design tool output
+.taste-skill/
+.hallmark/
+
+# markdown: scratch notes stay local; real docs ship
 *.md
 !README.md
-!ARCHITECTURE.md
-!DOCS.md
-!build/README.md
+!CLAUDE.md
+!AGENTS.md
+!docs/*.md

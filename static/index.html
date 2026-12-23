@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GoalCut</title>
+<link rel="icon" href="data:,">
+<style>
+/* Always dark, so the match picture is the brightest thing on screen. Slate and blue come from the owner's editor template.
+   Panes are sized by the window, never by their content: text is cut with an ellipsis, lists scroll inside. */
+:root{color-scheme:dark;--ground:#080d19;--pane:#0f172a;--raised:#1e293b;--raised-2:#2b3a52;--line:#22304a;--ctl:#3d4d66;--field:#64748b;
+  --text:#f1f5f9;--dim:#94a3b8;--primary:#2563eb;--primary-2:#1d4ed8;--mark:#3b82f6;--kept:#22c55e;--kept-text:#86efac;--out:#64748b;--bad:#fca5a5;--zone:#0ea5e9;--on:#fff;--on-kept:#052e16;--shade:#050914cc}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--ground);color:var(--text);font:14px/20px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;display:grid;grid-template-rows:48px minmax(0,1fr);overflow:hidden}
+h1,h2{font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;margin:0}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;min-width:0;background:var(--raised);border:1px solid transparent;border-radius:6px;padding:0 12px;cursor:pointer;white-space:nowrap}
+button:hover:not(:disabled){background:var(--raised-2)}
+button:active:not(:disabled){background:var(--ctl)}
+button:disabled{color:var(--dim);background:none;border-color:var(--line);cursor:default}
+button.main{font-weight:600}
+button.main:not(:disabled){background:var(--primary);color:var(--on)}
+button.main:hover:not(:disabled){background:var(--primary-2)}
+button.bare{background:none}
+button.bare:hover:not(:disabled){background:var(--raised)}
+svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+svg.solid{fill:currentColor;stroke:none}
+:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+input[type=text],input[type=number]{height:36px;background:var(--ground);border:1px solid var(--field);border-radius:6px;padding:0 10px}
+input::placeholder{color:var(--dim);opacity:1}
+input:disabled{color:var(--dim);border-color:var(--line)}
+input[aria-invalid=true]{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+input[type=checkbox],input[type=radio]{accent-color:var(--mark);width:16px;height:16px;margin:0;flex:none}
+label{display:inline-flex;gap:8px;align-items:center}
+kbd{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;font:600 12px/1 "Segoe UI Variable Text","Segoe UI",sans-serif;border:1px solid currentColor;border-radius:4px}
+.cut,.pane-head h2,.row b,.row small,#zonetext,#cerr{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+header{display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--pane);border-bottom:1px solid var(--line)}
+header>*{flex:none}
+header h1{font-size:18px;font-weight:700;margin-right:8px}
+#where{flex:0 1 180px;justify-content:flex-start}
+#todo{flex:1 1 0;height:20px;color:var(--dim);font-variant-numeric:tabular-nums}
+
+main{display:grid;grid-template:minmax(0,1fr) 212px/clamp(232px,17vw,320px) minmax(0,1fr) clamp(272px,20vw,380px);grid-template-areas:"left stage right" "time time time";gap:1px;background:var(--line);min-height:0}
+#left{grid-area:left}#stage{grid-area:stage}#right{grid-area:right}#time{grid-area:time}
+.pane{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--pane)}
+.pane-head{flex:none;display:flex;gap:8px;align-items:center;justify-content:space-between;height:48px;padding:0 16px}
+.pane-head h2{font-size:15px;font-weight:600}
+.pane-head label{flex:none;color:var(--dim)}
+.foot-bar{flex:none;padding:8px 16px 12px}
+.foot-bar button{width:100%}
+#learn{height:40px;margin:0 0 8px;overflow:hidden;color:var(--dim);font-size:13px}
+.bar{flex:none;height:3px;margin:0 16px 8px;border-radius:2px;background:var(--raised);overflow:hidden}
+.bar i,.meter i{display:block;height:100%;width:0;background:var(--mark)}
+#done i{background:var(--kept)}
+
+/* Lists of pictures */
+.list{flex:1;min-height:0;margin:0;padding:2px 4px 4px 10px;list-style:none;overflow:hidden scroll;scrollbar-width:thin;scrollbar-color:var(--ctl) transparent}
+.row{position:relative;display:grid;grid-template-columns:var(--pic) minmax(0,1fr);gap:12px;justify-content:stretch;align-items:center;width:100%;height:var(--row);padding:6px;margin-bottom:2px;text-align:left;background:none;border:0}
+.row:hover:not(:disabled){background:var(--raised)}
+.row[aria-current=true]{background:var(--raised);box-shadow:inset 0 0 0 2px var(--mark)}
+.list :focus-visible{outline-offset:-2px}
+#videos{--pic:72px;--row:68px}#moments{--pic:112px;--row:76px}
+.pic{position:relative;display:block;aspect-ratio:16/9;border-radius:4px;overflow:hidden;background:var(--ground)}
+.pic img{display:block;width:100%;height:100%;object-fit:cover}
+.pic time{position:absolute;left:4px;bottom:4px;padding:0 5px;border-radius:3px;background:var(--ground);font-size:12px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.row[data-status=rejected] img{opacity:.35}
+.row b,.row small{display:block}
+.row b{font-weight:600}
+#videos b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:18px}
+.row small{font-size:12.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.row small.good{color:var(--kept-text)}.row small.bad{color:var(--bad)}
+.meter{position:absolute;left:6px;right:6px;bottom:1px;height:2px}
+.note{padding:8px;color:var(--dim)}
+
+/* Player */
+#stage{container-type:inline-size}
+#screen{flex:1;min-height:0;position:relative;background:var(--ground);display:flex;align-items:center;justify-content:center}
+video{width:100%;height:100%;object-fit:contain;display:block}
+#draw{position:absolute;cursor:crosshair;touch-action:none;display:none}
+#empty{position:absolute;max-width:460px;max-height:100%;overflow:auto;padding:12px 24px;text-align:center;color:var(--dim)}
+#empty strong{display:block;margin-bottom:6px;color:var(--text);font-size:20px;line-height:28px}
+#empty button{margin-top:16px}
+.swap{flex:none;display:grid;grid-template-columns:minmax(0,1fr)}
+.swap>*{grid-area:1/1}.swap>[inert]{visibility:hidden}
+#tools{display:grid;grid-template:52px 60px/minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:"clock play acts" "judge judge judge";align-items:center;padding:0 16px}
+.group{display:flex;gap:6px;align-items:center;min-width:0}
+#clock{grid-area:clock;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+#transport{grid-area:play}
+#transport button{width:40px;padding:0}
+#play{border-radius:50%;height:40px}
+#play svg{grid-area:1/1}#play{display:grid;place-items:center}
+#play[data-on=true] .p,#play[data-on=false] .s{visibility:hidden}
+#transport #speed{width:48px;font-variant-numeric:tabular-nums}
+.acts{grid-area:acts;justify-content:flex-end}
+#judge{grid-area:judge;display:grid;grid-template-columns:1.15fr 1.35fr 1px repeat(4,1fr);gap:8px;align-items:center;padding-bottom:8px}
+#judge button{height:44px;padding:0 8px;font-weight:600}
+#judge i{height:28px;background:var(--line)}
+#no:not(:disabled){color:var(--bad)}
+#zonebar{display:flex;flex-direction:column;justify-content:center;gap:10px;padding:0 16px}
+#zonetext{font-size:15px;font-weight:600}
+
+/* Timeline: ruler 20, clips 32, picture 52, sound 40, with 4px between lanes */
+#time{display:grid;grid-template:44px 156px/76px minmax(0,1fr);padding:0 16px 12px 0}
+#clip{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding-left:16px}
+#clip label{flex:none;color:var(--dim)}
+#clip input{width:84px;height:32px;color:var(--text);font-variant-numeric:tabular-nums}
+#clip input:disabled{color:var(--dim)}
+#clen{flex:none;width:56px;height:20px;font-variant-numeric:tabular-nums}
+#cerr{flex:1;margin:0;color:var(--dim);font-size:13px}#cerr.bad{color:var(--bad)}
+#zoom{flex:none;width:132px;height:32px}
+#lanes{position:relative;color:var(--dim);font-size:12.5px;padding-left:16px}
+#lanes span{position:absolute;line-height:20px}
+#tl{position:relative;min-width:0}
+#film{position:absolute;inset:56px 0 auto;height:52px;display:flex;border-radius:4px;overflow:hidden;background:var(--raised)}
+#film img{flex:1;min-width:0;height:100%;object-fit:cover}
+#wave{position:absolute;inset:112px 0 auto;height:40px;border-radius:4px;overflow:hidden;background:var(--ground)}
+#wave i{display:block;height:100%;background:var(--field);-webkit-mask:no-repeat 0 0/100% 100%;mask:no-repeat 0 0/100% 100%}
+#track{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;touch-action:none}
+.handle{position:absolute;top:20px;width:12px;height:88px;padding:0;border:0;background:var(--text);cursor:ew-resize;touch-action:none}
+.handle:hover:not(:disabled),.handle:active:not(:disabled){background:var(--on)}
+.handle::after{content:"";width:2px;height:20px;background:var(--pane)}
+.handle[hidden]{display:none}
+#hs{border-radius:4px 0 0 4px;transform:translateX(-100%)}#he{border-radius:0 4px 4px 0}
+
+#toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:var(--text);color:var(--ground);padding:9px 16px;border-radius:6px;visibility:hidden;max-width:80vw;z-index:9}
+#toast.on{visibility:visible}
+dialog{background:var(--pane);color:var(--text);border:1px solid var(--ctl);border-radius:10px;padding:24px;width:min(480px,92vw)}
+dialog::backdrop{background:var(--shade)}
+dialog h2{margin:0 0 16px;font-size:20px;line-height:28px}
+fieldset{border:0;padding:0;margin:0 0 16px;min-width:0;display:flex;flex-wrap:wrap;gap:4px 16px}
+fieldset label{min-height:28px}
+legend{padding:0;margin-bottom:4px;color:var(--dim)}
+fieldset:disabled label{color:var(--dim)}
+input[type=number]{width:68px}
+.msg{height:60px;margin:0 0 16px;overflow:hidden auto;overflow-wrap:anywhere}
+.foot{display:flex;gap:8px;justify-content:flex-end}
+#folder{width:100%;margin-top:4px}
+#folderd label{display:block;color:var(--dim);margin-bottom:12px}#folderd input{color:var(--text)}
+#folderd .msg{height:40px;color:var(--bad)}
+table{border-collapse:collapse;width:100%;margin-bottom:16px}td{padding:5px 0;vertical-align:top}td:first-child{width:136px}td kbd{margin-right:4px}
+
+/* The controls follow the width of their own pane, in planned arrangements instead of free wrapping. */
+@container(max-width:640px){#tools{grid-template:52px 44px 60px/minmax(0,1fr) auto;grid-template-areas:"clock play" "acts acts" "judge judge"}.acts{justify-content:stretch}.acts button{flex:1}#judge kbd{display:none}}
+@container(max-width:480px){#tools{grid-template-rows:56px 52px 112px}#judge{grid-template-columns:repeat(4,1fr)}#judge i{display:none}#no,#yes{grid-column:span 2}#zonebar .group{display:grid;grid-template-columns:1fr 1fr}}
+@media(max-width:1100px){main{grid-template:minmax(0,1.15fr) minmax(0,1fr) 212px/minmax(0,1fr) 288px;grid-template-areas:"stage right" "stage left" "time time"}#learn,#right .foot-bar{display:none}}
+@media(min-width:801px) and (max-height:680px){body{overflow:auto;grid-template-rows:48px 632px}}
+@media(max-width:800px){html{overflow-y:scroll}body{display:block;height:auto;overflow:visible}button{height:44px}
+  header{height:56px}#todo{visibility:hidden}#help{display:none}
+  main{grid-template:auto/minmax(0,1fr);grid-template-areas:"stage" "time" "right" "left"}#right{height:520px}#left{height:440px}#learn,#right .foot-bar{display:block}
+  #screen{flex:none;aspect-ratio:16/9}#play{height:44px}#transport button{width:44px}
+  #time{grid-template:96px 156px/64px minmax(0,1fr)}#clip{display:grid;grid-template:44px 36px/repeat(2,144px) minmax(0,1fr);gap:4px 10px;padding:6px 0 0 16px}#clip label{white-space:nowrap}#clip input{width:74px;height:40px;padding:0 7px}#zoom kbd{display:none}#cerr{grid-area:2/1/3/3}#zoom{grid-area:2/3;justify-self:end;width:112px;height:36px}#clen{text-align:right;width:auto}
+  }
+@media(max-width:380px){#clip{grid-template-columns:repeat(2,74px) minmax(0,1fr)}#clip label span{display:none}#judge button,#zonebar button{padding:0 4px;font-size:13px}#transport{gap:0}#transport #speed{width:44px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>GoalCut</h1>
+  <button id="where" class="bare" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 12.5v-9h4.2l1.6 2h7.2v7z"/></svg><span class="cut" id="wherename">Open folder</span></button>
+  <span class="cut" id="todo"></span>
+  <button id="help" class="bare">Shortcuts</button>
+  <button id="exp" class="main">Export</button>
+</header>
+<main>
+  <aside id="left" class="pane" aria-label="Matches">
+    <div class="pane-head"><h2 id="vcount">Matches</h2></div>
+    <ul class="list" id="videos"></ul>
+    <div class="foot-bar"><p id="learn"></p><button id="all">Find moments in all</button></div>
+  </aside>
+  <section id="stage" class="pane" aria-label="Player">
+    <div id="screen"><video id="v" preload="auto"></video><canvas id="draw"></canvas><div id="empty"></div></div>
+    <div class="swap">
+      <div id="tools">
+        <span id="clock">0:00 / 0:00</span>
+        <div class="group" id="transport">
+          <button id="back" class="bare" aria-label="Back 5 seconds" title="Back 5 seconds"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 3 8l5 5M13 3 8 8l5 5"/></svg></button>
+          <button id="play" class="main" aria-label="Play" data-on="false"><svg class="p solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z"/></svg><svg class="s solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg></button>
+          <button id="fwd" class="bare" aria-label="Forward 5 seconds" title="Forward 5 seconds"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l5 5-5 5M8 3l5 5-5 5"/></svg></button>
+          <button id="speed" class="bare" title="J slower, L faster" aria-label="Playback speed">1x</button>
+        </div>
+        <div class="group acts"><button id="zones" class="bare">Mark goals</button><button id="one">Find moments</button></div>
+        <div id="judge">
+          <button id="no"><kbd>N</kbd>Reject</button><button id="yes" class="main"><kbd>Y</kbd>Keep</button><i></i>
+          <button data-k="goal"><kbd>G</kbd>Goal</button><button data-k="shot"><kbd>S</kbd>Shot</button><button data-k="save"><kbd>V</kbd>Save</button><button data-k="skill"><kbd>K</kbd>Skill</button>
+        </div>
+      </div>
+      <div id="zonebar" inert><span id="zonetext" role="status"></span>
+        <div class="group"><button id="zcancel" class="bare">Cancel</button><button id="zclear">Clear</button><button id="zone1">Save for this video</button><button id="zoneall" class="main">Save for whole folder</button></div></div>
+    </div>
+  </section>
+  <aside id="right" class="pane" aria-label="Moments">
+    <div class="pane-head"><h2 id="mcount">Moments</h2><label><input type="checkbox" id="showrej">Rejected</label></div>
+    <div class="bar" id="done"><i></i></div>
+    <ul class="list" id="moments"></ul>
+    <div class="foot-bar"><button id="nextv">Next video</button></div>
+  </aside>
+  <section id="time" class="pane" aria-label="Timeline">
+    <div id="clip"><label><span>Clip start</span><input type="text" id="cs" aria-label="Clip start" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="cerr" disabled></label><label><span>Clip end</span><input type="text" id="ce" aria-label="Clip end" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="cerr" disabled></label><span id="clen"></span><p id="cerr" role="status"></p><button id="zoom" aria-pressed="false"><kbd>Z</kbd><span>Zoom to clip</span></button></div>
+    <div id="lanes" aria-hidden="true"><span style="top:26px">Clips</span><span style="top:72px">Picture</span><span style="top:122px">Sound</span></div>
+    <div id="tl"><div id="film" aria-hidden="true"></div><div id="wave" aria-hidden="true"><i></i></div>
+      <canvas id="track" role="img" aria-label="Timeline with clips, picture and sound"></canvas>
+      <button id="hs" class="handle" role="slider" aria-label="Clip start" hidden></button><button id="he" class="handle" role="slider" aria-label="Clip end" hidden></button></div>
+  </section>
+</main>
+<dialog id="folderd" aria-labelledby="folderh"><h2 id="folderh">Open a match folder</h2>
+  <label for="folder">Folder path<input type="text" id="folder" placeholder="D:\Football\2026" spellcheck="false"></label>
+  <p id="foldermsg" class="msg" role="status"></p>
+  <div class="foot"><button id="folderclose" class="bare">Cancel</button><button id="browse">Browse</button><button id="open" class="main">Open folder</button></div></dialog>
+<dialog id="expd" aria-labelledby="exph"><h2 id="exph">Export highlights</h2>
+  <fieldset><legend>From</legend><label><input type="radio" name="scope" value="all" checked>All videos in folder</label><label><input type="radio" name="scope" value="one">This video</label></fieldset>
+  <fieldset id="kinds"><legend>Include</legend></fieldset>
+  <fieldset><legend>Create</legend><label><input type="checkbox" id="oreel" checked>One joined reel</label><label><input type="checkbox" id="oclips" checked>Separate clips</label></fieldset>
+  <fieldset id="how"><legend>Separate clips as</legend><label><input type="radio" name="how" value="exact" checked>1080p MP4, cut at the exact time</label><label><input type="radio" name="how" value="fast">Original quality, much faster. Can start a few seconds early</label></fieldset>
+  <p id="expmsg" class="msg" role="status"></p>
+  <div class="foot"><button id="expclose" class="bare">Close</button><button id="expgo" class="main">Export</button></div></dialog>
+<dialog id="helpd" aria-labelledby="helph"><h2 id="helph">Shortcuts</h2>
+  <table><tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr><tr><td><kbd>J</kbd><kbd>L</kbd></td><td>Slower, faster (up to 4x)</td></tr>
+  <tr><td><kbd>Left</kbd><kbd>Right</kbd></td><td>Jump 5 seconds (with Shift: 1 second)</td></tr>
+  <tr><td><kbd>G</kbd><kbd>S</kbd><kbd>V</kbd><kbd>K</kbd></td><td>Tag goal, shot, save, skill. On a selected suggestion, keeps it as that type</td></tr>
+  <tr><td><kbd>Y</kbd><kbd>N</kbd></td><td>Keep or reject, then go to the next suggestion</td></tr>
+  <tr><td><kbd>Up</kbd><kbd>Down</kbd></td><td>Previous or next moment</td></tr>
+  <tr><td><kbd>[</kbd><kbd>]</kbd></td><td>Set clip start or end to the current time</td></tr>
+  <tr><td><kbd>Z</kbd></td><td>Zoom the timeline to the clip, or back to the whole match</td></tr>
+  <tr><td><kbd>Delete</kbd></td><td>Remove a moment you tagged yourself</td></tr></table>
+  <fieldset><legend>New clips run from the moment you tag</legend>
+  <label><input type="number" id="before" min="1" max="60"> seconds before</label><label><input type="number" id="after" min="1" max="60"> seconds after</label></fieldset>
+  <div class="foot"><button id="helpclose" class="main">Done</button></div></dialog>
+<div id="toast" role="status"></div>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),KINDS={goal:'Goal',shot:'Shot',save:'Save',skill:'Skill',moment:'Unsorted'};
+const REASON=['action at goal','busy pitch','loud crowd','whistle','players at goal','ball at goal'];
+let S={videos:[]},cur=null,sel=null,zone=null,rate=1,stopAt=null,lastStatus='',converting=false,zoomed=false,view=[0,0];
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
+const fmt=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+// Clip times: shown as m:ss.s, typed as seconds, m:ss or h:mm:ss.
+const fmtT=s=>{const d=Math.round(s*10);return Math.floor(d/600)+':'+String(Math.floor(d%600/10)).padStart(2,'0')+'.'+d%10};
+const parseT=x=>{const m=/^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)$/.exec(x.trim());return m?(+m[1]||0)*3600+(+m[2]||0)*60+ +m[3]:null};
+const bare=n=>n.replace(/\.[^.]+$/,'');
+function toast(m){const t=$('toast');t.textContent=m;t.className='on';clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='',3200)}
+function note(title,text='',ask){const e=$('empty');e.textContent='';e.append(el('strong','',title),text);if(ask){const b=el('button','main','Choose a folder');b.onclick=askFolder;e.append(el('br'),b)}e.style.display='block'}
+const fileUrl=(id,p)=>`/api/video/${id}/file${p?'?preview=1':''}`;
+// The name is in the address because ids are reused after a video is removed, and pictures are cached.
+const thumbUrl=(x,t)=>`/api/video/${x.id}/thumb?t=${Math.max(0,t).toFixed(2)}&n=${encodeURIComponent(x.name)}`;
+function picture(src){const p=el('span','pic'),i=el('img');i.alt='';i.loading='lazy';i.onerror=()=>i.style.visibility='hidden';i.src=src;p.append(i);return p}
+async function api(url,body,method){
+  const o=body===undefined&&!method?{}:{method:method||'POST',headers:{'Content-Type':'application/json','X-GoalCut':'1'},body:body===undefined?undefined:JSON.stringify(body)};
+  let r;try{r=await fetch('/api/'+url,o)}catch(e){toast('GoalCut is not running. Start start.bat again.');throw e}
+  const j=await r.json().catch(()=>({}));if(!r.ok){const m=typeof j.detail==='string'?j.detail:'Something went wrong';toast(m);throw Error(m)}return j}
+// Rows are reused, so pictures, clicks and keyboard focus survive every redraw.
+function sync(ul,items,make,fill,empty){
+  const old=new Map([...ul.children].filter(li=>li.dataset.id).map(li=>[li.dataset.id,li]));
+  const keep=items.map(x=>{const k=String(x.id);let li=old.get(k);if(!li){li=el('li');li.dataset.id=k;li.append(make(x))}fill(li.firstChild,x);return li});
+  if(!keep.length)keep.push(el('li','note',empty));
+  for(const li of [...ul.children])if(!keep.includes(li))li.remove();
+  keep.forEach((li,i)=>{if(ul.children[i]!==li)ul.insertBefore(li,ul.children[i]||null)})}
+
+async function refresh(){
+  S=await api('state');
+  if(!$('folder').value&&document.activeElement!==$('folder'))$('folder').value=S.folder;
+  $('wherename').textContent=S.folder?S.folder.split(/[\\/]/).filter(Boolean).pop():'Open folder';$('where').title=S.folder;
+  const todo=S.videos.reduce((n,x)=>n+(x.fresh||0),0);$('todo').textContent=!S.videos.length?'':todo?`${todo} to review`:'Nothing to review';
+  $('vcount').textContent=S.videos.length?`Matches (${S.videos.length})`:'Matches';
+  sync($('videos'),S.videos,x=>{const b=el('button','row'),t=el('span'),m=el('span','meter');m.append(el('i'));t.append(el('b'),el('small'));b.append(picture(thumbUrl(x,x.duration?x.duration/2:2)),t,m);b.onclick=()=>openVideo(x.id);return b},(b,x)=>{
+    let t,c='';const p=x.status==='working'&&x.progress?x.progress[1]*100:0;
+    if(x.status==='working')t=x.progress?`${x.progress[0]} ${Math.round(p)}%`:'Starting';
+    else if(x.status==='queued')t='Waiting';
+    else if(x.status==='failed'){t=x.error;c='bad'}
+    else if(x.fresh)t=`${x.fresh} to review, ${x.kept||0} kept`;
+    else if(x.status==='ready'){t=x.kept?`Reviewed, ${x.kept} kept`:'Nothing to review';c=x.kept?'good':''}
+    else t=x.kept?`${x.kept} kept`:'Not checked yet';
+    b.setAttribute('aria-current',cur?.id===x.id);b.querySelector('b').textContent=bare(x.name);const s=b.querySelector('small');s.textContent=t;s.className=c;b.title=x.name+'\n'+t;b.querySelector('.meter i').style.width=p+'%'},
+    'No folder open yet.');
+  $('learn').textContent=S.learning?`Suggestions are tuned on your ${S.answers} answers.`:'Keep and Reject tune the suggestions after 8 of each.';
+  $('all').disabled=!S.videos.length;$('exp').disabled=!S.videos.length;
+  if(cur){const me=S.videos.find(x=>x.id===cur.id);if(me&&me.status!==lastStatus){const was=lastStatus;lastStatus=me.status;if(was==='working'||was==='queued'){await load(cur.id);if(me.status==='ready')toast(cur.moments.filter(m=>m.status==='new').length+' suggestions found')}}}
+  exportStatus();
+}
+// Only the newest request may set the current video; a slower, older answer is dropped.
+async function load(id){const n=load.n=(load.n||0)+1,r=await api('video/'+id);if(n!==load.n)return false;cur=r;if(!cur.moments.some(m=>m.id===sel))sel=null;renderMoments();track();return true}
+async function openVideo(id){
+  if(converting)return toast('Wait for the current conversion to finish');
+  endZones();sel=null;stopAt=null;zoomed=false;if(!await load(id))return;lastStatus=cur.status;note('Loading video');clearLanes();
+  v.dataset.preview='';v.src=fileUrl(id);v.load();refresh();
+}
+v.onerror=()=>fallback();
+v.onloadedmetadata=()=>{v.playbackRate=rate;v.ontimeupdate();if(!v.videoWidth)return fallback();$('empty').style.display='none';$('wave').firstChild.style.maskImage=$('wave').firstChild.style.webkitMaskImage=`url("/api/video/${cur.id}/wave?n=${encodeURIComponent(cur.name)}")`;setView();const f=cur.moments.find(m=>m.status==='new');if(f)pick(f.id,false);track()};
+async function fallback(){
+  if(!cur||v.dataset.preview||!v.getAttribute('src'))return;v.dataset.preview='1';const id=cur.id;converting=true;
+  note('Converting a preview','Your browser cannot play this format directly. This happens once per video; exports still use the original.');
+  try{await api(`video/${id}/preview`,{});if(cur?.id===id){v.src=fileUrl(id,1);v.load()}}
+  catch(e){if(cur?.id===id)note('This video cannot be played','The file may be damaged.')}finally{converting=false}
+}
+
+const shown=()=>cur?cur.moments.filter(m=>m.status!=='rejected'||$('showrej').checked):[];
+const picked=()=>cur?.moments.find(m=>m.id===sel),end=()=>v.duration||cur?.duration||0;
+function renderMoments(){
+  const ms=shown(),all=cur?.moments||[],done=all.filter(m=>m.status!=='new').length,ul=$('moments');
+  $('mcount').textContent=all.length?`${done} of ${all.length} reviewed`:'Moments';$('done').firstChild.style.width=all.length?done/all.length*100+'%':0;
+  sync(ul,ms,m=>{const b=el('button','row'),p=picture(thumbUrl(cur,m.t)),t=el('span');p.append(el('time','',fmt(m.t)));t.append(el('b'),el('small'),el('small'));b.append(p,t);b.onclick=()=>pick(m.id);return b},(b,m)=>{
+    const why=m.source==='manual'?'Tagged by you':m.feats.map((f,i)=>[f,REASON[i]]).filter(a=>a[0]>.3).sort((a,b)=>b[0]-a[0]).slice(0,2).map(a=>a[1]).join(', ')||'weak signal';
+    const [s1,s2]=b.querySelectorAll('small'),len=(m.stop-m.start).toFixed(0)+' s';b.dataset.status=m.status;b.setAttribute('aria-current',m.id===sel);
+    b.querySelector('b').textContent=m.status==='new'?'Suggestion':KINDS[m.kind];s1.textContent=why[0].toUpperCase()+why.slice(1);
+    s2.textContent=(m.status==='kept'?'Kept':m.status==='rejected'?'Rejected':Math.round(m.score*100)+'% likely')+', '+len;s2.className=m.status==='kept'?'good':m.status==='rejected'?'bad':''},
+    !cur?'Choose a match to see its moments.':cur.status==='failed'?S.videos.find(x=>x.id===cur.id)?.error||'Detection failed.':all.length?'All rejected. Tick Rejected to see them.':cur.status==='ready'?'No suggestions here. Press G, S, V or K while watching to tag a moment.':'If the camera stays still, mark the goals first. Then use Find moments, or tag by hand with G, S, V and K.');
+  const li=[...ul.children].find(l=>l.dataset.id===String(sel));if(li&&renderMoments.sel!==sel){const d=li.getBoundingClientRect(),u=ul.getBoundingClientRect();if(d.bottom>u.bottom)ul.scrollTop+=d.bottom-u.bottom;else if(d.top<u.top)ul.scrollTop-=u.top-d.top}renderMoments.sel=sel;
+  for(const b of $('tools').querySelectorAll('button'))b.disabled=!cur;$('nextv').disabled=!cur;
+  $('yes').disabled=$('no').disabled=$('cs').disabled=$('ce').disabled=$('zoom').disabled=!picked();clipFields();
+}
+function clipError(m){$('cerr').textContent=m||(picked()?'Type a time, or drag the white ends on the timeline.':'Choose a moment to edit its clip.');$('cerr').className=m?'bad':''}
+function clipFields(){const m=picked();for(const[id,k]of[['cs','start'],['ce','stop']]){const i=$(id);if(document.activeElement===i&&m)continue;i.value=m?fmtT(m[k]):'';i.removeAttribute('aria-invalid')}
+  $('clen').textContent=m?(m.stop-m.start).toFixed(1)+' s':'';if(!document.activeElement.matches('#cs,#ce'))clipError()}
+// Keeps a clip inside the video and at least 1 second long, the same limit the server enforces.
+const clampClip=(m,k,t)=>Math.round((k==='start'?Math.max(0,Math.min(m.stop-1,t)):Math.min(end(),Math.max(m.start+1,t)))*100)/100;
+function typed(id,k){const i=$(id),m=picked();if(!m||i.value===fmtT(m[k])){i.removeAttribute('aria-invalid');clipError();return true}
+  const t=parseT(i.value),bad=t===null?'Use a time like 1:05 or 1:05.5':t>end()+.05?`The video ends at ${fmtT(end())}`:(k==='start'?m.stop-t:t-m.start)<1?'Must be at least 1 second long':'';
+  if(bad){i.setAttribute('aria-invalid',true);clipError(bad);return false}
+  i.removeAttribute('aria-invalid');clipError();setClip(m,k,clampClip(m,k,t));return true}
+async function setClip(m,k,t){m[k]=t;if(k==='stop'&&stopAt!==null)stopAt=t;try{await edit({[k]:t},m.id)}catch(e){await load(cur.id)}}
+for(const[id,k]of[['cs','start'],['ce','stop']]){$(id).onkeydown=e=>{if(e.key==='Enter'){if(typed(id,k))e.target.blur()}else if(e.key==='Escape'){const m=picked();if(m)e.target.value=fmtT(m[k]);e.target.blur()}};
+  $(id).onblur=()=>{if(!typed(id,k))setTimeout(()=>{if(document.activeElement!==$(id))clipFields()},2500)}}
+
+function pick(id,play=true){const m=cur.moments.find(x=>x.id===id);if(!m)return;sel=id;v.currentTime=m.start;stopAt=m.stop;if(play)v.play().catch(()=>{});renderMoments();if(zoomed)setView();track()}
+async function edit(ch,id=sel){const m=cur.moments.find(x=>x.id===id);if(!m)return;await api('moment/'+id,ch,'PATCH');Object.assign(m,ch);renderMoments();track();refresh()}
+async function judge(status,kind){const m=picked();if(!m)return;const at=m.t;await edit(kind?{status,kind}:{status});
+  const n=cur.moments.find(x=>x.status==='new'&&x.t>at)||cur.moments.find(x=>x.status==='new');
+  if(n)pick(n.id);else{stopAt=null;sel=null;v.pause();setZoom(false);renderMoments();track();toast('All suggestions reviewed')}}
+async function tag(kind){if(!cur)return;const m=picked();
+  if(m&&v.currentTime>=m.start-1&&v.currentTime<=m.stop+1){if(m.status==='new')return judge('kept',kind);return edit({kind,status:'kept'})}
+  await api(`video/${cur.id}/moment`,{t:v.currentTime,kind,duration:v.duration||0});await load(cur.id);refresh();toast(KINDS[kind]+' tagged at '+fmt(v.currentTime))}
+function setRate(r){rate=r;v.playbackRate=r;$('speed').textContent=r+'x'}
+const RATES=[.5,1,1.5,2,3,4],step=d=>setRate(RATES[Math.min(5,Math.max(0,RATES.indexOf(rate)+d))]);
+const toggle=()=>{if(!cur)return;if(v.paused){if(stopAt!==null&&v.currentTime>=stopAt-.1)stopAt=null;v.play()}else v.pause()};
+const seek=t=>{stopAt=null;v.currentTime=Math.max(0,Math.min(v.duration||0,t))};
+v.onplay=v.onpause=()=>{$('play').dataset.on=!v.paused;$('play').setAttribute('aria-label',v.paused?'Play':'Pause')};
+v.ontimeupdate=()=>{if(stopAt!==null&&!v.paused&&v.currentTime>=stopAt)v.pause();$('clock').textContent=fmt(v.currentTime)+' / '+fmt(v.duration);track()};
+
+// ---- timeline. `view` is the visible part of the match in seconds; it stays put while a clip is dragged.
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const LANE={clips:[20,32],sound:[112,40]};
+const at=(e,o=e.currentTarget)=>{const r=o.getBoundingClientRect(),f=x=>Math.min(1,Math.max(0,x));return[f((e.clientX-r.left)/r.width),f((e.clientY-r.top)/r.height)]};
+const timeAt=f=>view[0]+f*(view[1]-view[0]),posOf=t=>(t-view[0])/(view[1]-view[0]);
+function clearLanes(){$('film').textContent='';const w=$('wave').firstChild.style;w.maskImage=w.webkitMaskImage='none';w.visibility='hidden';film.key=''}
+function setView(){const D=end(),m=picked();if(zoomed&&m){const pad=Math.max(15,(m.stop-m.start));view=[Math.max(0,m.start-pad),Math.min(D,m.stop+pad)]}else view=[0,D];
+  $('zoom').setAttribute('aria-pressed',zoomed);$('zoom').lastChild.textContent=zoomed?'Whole match':'Zoom to clip';film()}
+function setZoom(z){zoomed=z&&!!picked();setView();track()}
+function film(){const D=end(),W=$('tl').clientWidth,len=view[1]-view[0];if(!cur||!D||!v.videoWidth)return;const n=Math.max(4,Math.round(W/92)),key=[cur.id,n,...view].join();
+  const w=$('wave').firstChild.style;w.visibility='visible';w.maskSize=w.webkitMaskSize=D/len*100+'% 100%';w.maskPosition=w.webkitMaskPosition=-view[0]/len*W+'px 0';
+  if(film.key===key)return;film.key=key;$('film').replaceChildren(...Array.from({length:n},(_,i)=>{const m=el('img');m.alt='';m.onerror=()=>m.style.visibility='hidden';m.src=thumbUrl(cur,view[0]+(i+.5)*len/n);return m}))}
+function track(){
+  const c=$('track'),d=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*d;c.height=H*d;const g=c.getContext('2d');g.scale(d,d);
+  const len=view[1]-view[0],D=end(),s=cur&&len>0?picked():null;
+  for(const[id,k]of[['hs','start'],['he','stop']]){const h=$(id),p=s?posOf(s[k]):-1;h.hidden=!s||p<-.001||p>1.001;if(s){h.style.left=p*100+'%';h.setAttribute('aria-valuemin',0);h.setAttribute('aria-valuemax',D.toFixed(1));h.setAttribute('aria-valuenow',s[k].toFixed(1));h.setAttribute('aria-valuetext',fmtT(s[k]))}}
+  const X=t=>posOf(t)*W,[cy,ch]=LANE.clips,[sy,sh]=LANE.sound,dim=css('--dim'),font='600 12px "Segoe UI Variable Text","Segoe UI",sans-serif';
+  g.fillStyle=css('--raised');g.globalAlpha=.55;g.beginPath();g.roundRect(0,cy,W,ch,4);g.fill();g.globalAlpha=1;if(!cur||!(len>0))return;
+  const gap=[1,2,5,10,15,30,60,120,300,600,1200].find(x=>x/len*W>=72)||3600;g.font='12px "Segoe UI Variable Text","Segoe UI",sans-serif';g.textBaseline='middle';
+  for(let t=Math.ceil(view[0]/gap)*gap;t<=view[1];t+=gap){const x=X(t),w=g.measureText(fmt(t)).width;g.fillStyle=css('--ctl');g.fillRect(x,14,1,6);if(x+w+4<W){g.fillStyle=dim;g.fillText(fmt(t),x+4,9)}}
+  if(cur.curve.length){g.beginPath();cur.curve.forEach((y,i)=>{const t=i*cur.step;if(t>=view[0]-1&&t<=view[1]+1)g.lineTo(X(t),sy+sh-3-y*(sh-7))});g.strokeStyle=css('--mark');g.lineWidth=1.5;g.stroke()}
+  g.font=font;for(const m of shown()){const x=X(m.start),w=Math.max(4,X(m.stop)-x),on=m.id===sel;if(x>W||x+w<0)continue;const kept=m.status==='kept',text=m.status==='new'?'Suggestion':m.status==='kept'?KINDS[m.kind]:'Rejected';
+    g.fillStyle=css(kept?'--kept':m.status==='new'?'--primary':'--out');g.globalAlpha=on||!s?1:.75;g.beginPath();g.roundRect(x,cy+2,w,ch-4,3);g.fill();g.globalAlpha=1;
+    if(on){g.globalAlpha=.22;g.fillRect(x,cy+ch,w,H-cy-ch);g.globalAlpha=1;g.strokeStyle=css('--text');g.lineWidth=2;g.strokeRect(x,cy+1,w,ch-2)}
+    const x0=Math.max(4,x+16);if(x+w-x0>g.measureText(text).width+6){g.fillStyle=css(kept?'--on-kept':'--on');g.fillText(text,x0,cy+ch/2+1)}}
+  const px=X(v.currentTime);if(px>=-1&&px<=W+1){g.fillStyle=css('--text');g.fillRect(px-1,4,2,H-4);g.beginPath();g.moveTo(px-6,0);g.lineTo(px+6,0);g.lineTo(px,9);g.fill()}}
+$('track').onpointerdown=e=>{if(!cur||!v.duration)return;const[x,y]=at(e),t=timeAt(x),py=y*$('track').clientHeight,[cy,ch]=LANE.clips,slack=4/$('track').clientWidth*(view[1]-view[0]);
+  const m=py>=cy&&py<=cy+ch&&shown().find(m=>t>=m.start-slack&&t<=m.stop+slack);if(m&&m.id!==sel)return pick(m.id);
+  const go=e=>seek(timeAt(at(e,$('track'))[0]));go(e);$('track').setPointerCapture(e.pointerId);$('track').onpointermove=go};
+$('track').onpointerup=$('track').onpointercancel=()=>$('track').onpointermove=null;
+for(const[id,k]of[['hs','start'],['he','stop']]){const h=$(id);
+  h.onpointerdown=e=>{const m=picked();if(!m)return;e.preventDefault();h.focus();h.setPointerCapture(e.pointerId);v.pause();stopAt=null;const was=m[k],r=$('track').getBoundingClientRect(),off=posOf(m[k])*r.width-(e.clientX-r.left);
+    h.onpointermove=e=>{const r=$('track').getBoundingClientRect();m[k]=clampClip(m,k,timeAt(Math.min(1,Math.max(0,(e.clientX-r.left+off)/r.width))));v.currentTime=m[k];clipFields();track()};
+    h.onlostpointercapture=()=>{h.onpointermove=h.onlostpointercapture=null;if(m[k]!==was)setClip(m,k,m[k])}};
+  h.onkeydown=e=>{const m=picked(),d={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1}[e.key];if(!m||!d)return;e.preventDefault();e.stopPropagation();const t=clampClip(m,k,m[k]+d*(e.shiftKey?1:.1));v.pause();stopAt=null;v.currentTime=t;setClip(m,k,t)}}
+new ResizeObserver(()=>{track();clearTimeout(film.t);film.t=setTimeout(film,200)}).observe($('tl'));
+new ResizeObserver(()=>{if(zone)layout()}).observe($('screen'));
+
+// ---- goal boxes
+function layout(){const c=$('draw'),s=$('screen'),k=Math.min(s.clientWidth/v.videoWidth,s.clientHeight/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;
+  Object.assign(c.style,{display:'block',width:w+'px',height:h+'px',left:(s.clientWidth-w)/2+'px',top:(s.clientHeight-h)/2+'px'});c.width=w;c.height=h;paint()}
+function paint(tmp){const c=$('draw'),g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);g.lineWidth=3;g.strokeStyle=css('--zone');g.fillStyle=css('--zone')+'40';
+  for(const z of [...zone,...(tmp?[tmp]:[])]){g.fillRect(z.x*c.width,z.y*c.height,z.w*c.width,z.h*c.height);g.strokeRect(z.x*c.width,z.y*c.height,z.w*c.width,z.h*c.height)}
+  $('zonetext').textContent=zone.length===0?'Drag a box around one goal and its area.':zone.length===1?'Now the other goal, or save.':'Both goals marked.';
+  $('zone1').disabled=$('zoneall').disabled=!zone.length&&!cur.zones.length}
+const bars=z=>{$('zonebar').inert=!z;$('tools').inert=z};
+function startZones(){if(!cur||!v.videoWidth)return toast('Open a video first');v.pause();zone=cur.zones.map(z=>({...z}));bars(true);$('zcancel').focus();layout()}
+function endZones(){zone=null;$('draw').style.display='none';bars(false)}
+async function saveZones(scope){const id=cur.id;await api(`video/${id}/zones`,{zones:zone,scope});endZones();$('zones').focus();await load(id);toast(cur.zones.length?'Goals saved. Now use Find moments.':'Goals cleared. Find moments will go by sound.')}
+$('draw').onpointerdown=e=>{if(zone.length>=2)return;const c=$('draw'),[x,y]=at(e);c.setPointerCapture(e.pointerId);
+  const box=e=>{const[a,b]=at(e,c);return{x:Math.min(x,a),y:Math.min(y,b),w:Math.abs(a-x),h:Math.abs(b-y)}};
+  c.onpointermove=e=>paint(box(e));c.onpointerup=e=>{c.onpointermove=c.onpointerup=null;const b=box(e);if(b.w>.015&&b.h>.015)zone.push(b);paint()}};
+$('zones').onclick=startZones;$('zcancel').onclick=()=>{endZones();$('zones').focus()};$('zclear').onclick=()=>{zone=[];paint()};$('zone1').onclick=()=>saveZones('video');$('zoneall').onclick=()=>saveZones('folder');
+
+async function find(ids,bySound){if(!ids.length)return;const r=await api('analyze',{ids});if(cur&&ids.includes(cur.id))lastStatus='queued';toast(r.queued?bySound?'No goals marked, so looking for loud moments only':`Checking ${r.queued} video${r.queued>1?'s':''}`:'Already in progress');refresh()}
+$('one').onclick=()=>find([cur.id],!cur.zones.length);
+$('all').onclick=()=>{const ids=S.videos.filter(x=>x.status==='new'||x.status==='failed').map(x=>x.id);ids.length?find(ids):toast('Every video has been checked already')};
+
+// ---- folder
+function askFolder(){$('foldermsg').textContent='';$('folderd').showModal();$('folder').select()}
+async function openFolder(){let r;$('foldermsg').textContent='';try{r=await api('folder',{folder:$('folder').value})}catch(e){$('foldermsg').textContent=e.message;return}
+  $('folderd').close();load.n=(load.n||0)+1;cur=null;sel=null;stopAt=null;zoomed=false;view=[0,0];endZones();v.removeAttribute('src');v.load();clearLanes();$('clock').textContent='0:00 / 0:00';renderMoments();track();
+  note('Choose a match on the left','If the camera stays still, mark the two goals once for the whole folder. If it moves, go straight to Find moments.');await refresh();toast(r.count+(r.count>1?' videos found':' video found'))}
+$('where').onclick=askFolder;$('folderclose').onclick=()=>$('folderd').close();$('open').onclick=openFolder;$('folder').onkeydown=e=>{if(e.key==='Enter')openFolder()};
+$('browse').onclick=async()=>{try{const r=await api('browse',{});if(r.folder){$('folder').value=r.folder;openFolder()}}catch(e){$('foldermsg').textContent=e.message}};
+
+$('play').onclick=toggle;$('back').onclick=()=>seek(v.currentTime-5);$('fwd').onclick=()=>seek(v.currentTime+5);$('speed').onclick=()=>setRate(RATES[(RATES.indexOf(rate)+1)%6]);
+$('yes').onclick=()=>judge('kept');$('no').onclick=()=>judge('rejected');$('zoom').onclick=()=>setZoom(!zoomed);$('showrej').onchange=()=>{renderMoments();track()};
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>tag(b.dataset.k));
+$('nextv').onclick=()=>{const i=S.videos.findIndex(x=>x.id===cur?.id),n=S.videos[i+1];n?openVideo(n.id):toast('That was the last video')};
+
+// ---- export and settings
+for(const[k,l]of Object.entries(KINDS)){const a=el('label'),i=el('input');i.type='checkbox';i.checked=true;i.value=k;a.append(i,l);$('kinds').append(a)}
+$('exp').onclick=()=>{document.querySelector('[value=one]').disabled=!cur;$('expd').showModal();exportStatus()};$('expclose').onclick=()=>$('expd').close();
+let lastExport='';
+$('oclips').onchange=()=>$('how').disabled=!$('oclips').checked;
+function exportStatus(){const e=S.export;if(!e)return;if(lastExport==='running'&&e.state!=='running'&&!$('expd').open)toast(e.state==='done'?e.message:'Export failed: '+e.message);lastExport=e.state;$('expgo').disabled=e.state==='running';
+  const t=e.state==='running'?`Cutting ${e.done} of ${e.total}`:e.state==='done'?`${e.message} to ${e.folder}`:e.state==='failed'?e.message:'';if(t!==exportStatus.t)$('expmsg').textContent=exportStatus.t=t}
+$('expgo').onclick=async()=>{exportStatus.t=null;$('expmsg').textContent='';const one=document.querySelector('[name=scope]:checked').value==='one';
+  try{await api('export',{video_id:one?cur?.id:null,kinds:[...$('kinds').querySelectorAll(':checked')].map(i=>i.value),reel:$('oreel').checked,clips:$('oclips').checked,fast:document.querySelector('[name=how]:checked').value==='fast'})}
+  catch(e){exportStatus.t='';S.export={state:'idle'};$('expmsg').textContent=e.message;return}refresh()};
+$('help').onclick=()=>{$('before').value=S.pad.before;$('after').value=S.pad.after;$('helpd').showModal()};
+$('helpclose').onclick=async()=>{await api('pad',{before:+$('before').value||8,after:+$('after').value||4});$('helpd').close();refresh()};
+
+addEventListener('keydown',e=>{
+  if(e.target.matches('input[type=text],input[type=number]')||document.querySelector('dialog[open]')||zone||(e.key===' '&&e.target.type==='checkbox')||e.ctrlKey||e.altKey||e.metaKey||!cur)return;
+  const m=picked(),k=e.key.length===1?e.key.toLowerCase():e.key;
+  const move=d=>{const a=shown();if(a.length){const i=a.findIndex(x=>x.id===sel);pick(a[Math.max(0,Math.min(a.length-1,i<0?0:i+d))].id)}};
+  const f={' ':toggle,j:()=>step(-1),l:()=>step(1),ArrowLeft:()=>seek(v.currentTime-(e.shiftKey?1:5)),ArrowRight:()=>seek(v.currentTime+(e.shiftKey?1:5)),
+    g:()=>tag('goal'),s:()=>tag('shot'),v:()=>tag('save'),k:()=>tag('skill'),y:()=>judge('kept'),n:()=>judge('rejected'),z:()=>setZoom(!zoomed),ArrowUp:()=>move(-1),ArrowDown:()=>move(1),
+    '[':()=>m&&edit({start:v.currentTime}),']':()=>{if(m){edit({stop:v.currentTime});stopAt=v.currentTime}},
+    Delete:async()=>{if(m?.source==='manual'){await api('moment/'+m.id,undefined,'DELETE');sel=null;setZoom(false);await load(cur.id);refresh()}}}[k];
+  if(f&&!(e.repeat&&!k.startsWith('Arrow'))){e.preventDefault();f()}});
+(async()=>{note('Open a folder of match videos','Everything stays on this computer.',true);renderMoments();track();
+  try{await refresh();if(S.videos.length)note('Choose a match on the left')}catch(e){}
+  (async function loop(){await new Promise(r=>setTimeout(r,1500));try{await refresh()}catch(e){}loop()})()})();
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# Build outputs and bundled native tools are never committed.
+bin/
+*.exe

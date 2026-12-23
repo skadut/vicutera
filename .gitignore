@@ -1,0 +1,16 @@
+# bundled ffmpeg binaries: ~80MB, never commit
+internal/media/bin/*.exe
+build/bin/
+*.exe
+*.syso
+
+frontend/node_modules/
+node_modules/
+.DS_Store
+
+# markdown: scratch notes and the spec stay local; real docs ship
+*.md
+!README.md
+!ARCHITECTURE.md
+!DOCS.md
+!build/README.md

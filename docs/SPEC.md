@@ -1,10 +1,10 @@
-# GoalCut build specification
+# Vicutera build specification
 
 Version 0.1, 23 December 2026. Private, local football highlight cutter.
 
 ## 1. Purpose
 
-You have many match videos of about 10 minutes each. GoalCut finds likely key moments, lets you accept or reject each with one key, and exports clips and a joined reel.
+You have many match videos of about 10 minutes each. Vicutera finds likely key moments, lets you accept or reject each with one key, and exports clips and a joined reel.
 
 **In scope:** Windows, fixed camera (goal boxes) or moving camera (sound only), CPU only, one user, fully local.
 
@@ -16,18 +16,19 @@ You have many match videos of about 10 minutes each. GoalCut finds likely key mo
 
 1. Double-click `start.bat`. The browser opens at `http://127.0.0.1:8000`.
 2. Open a folder of videos.
-3. Mark the two goals once. The boxes apply to the whole folder, or to one video if the camera moved.
+3. If the camera stays still, mark the two goals once. The boxes apply to the whole folder, or to one video if the camera stood somewhere else. If the camera moves, skip this step.
 4. Press **Find moments in all**. Videos are processed one after another.
-5. Review: `Y` keeps, `N` rejects, `G` `S` `V` `K` keep it as goal, shot, save or skill.
+5. Review: `Y` keeps, `N` rejects, `G` `S` `V` `M` keep it as goal, shot, save or moment.
 6. Tag anything the app missed with the same keys.
-7. Export separate clips, one joined reel, or both, into a `highlights` folder beside the videos.
+7. Set a clip's length on its row in Moments, or trim it: zoom the timeline with the mouse wheel, then drag its coloured ends.
+8. Export separate clips, one joined reel, or both, into a `highlights` folder beside the videos.
 
 ## 3. Architecture
 
 ```
 Browser UI (static/index.html)
       |  HTTP on 127.0.0.1:8000
-FastAPI server (app.py) ---- SQLite (data/goalcut.db)
+FastAPI server (app.py) ---- SQLite (data/vicutera.db)
       |                \
 analysis worker         export thread
 (analyze.py, one        (FFmpeg cut, then join)
@@ -43,7 +44,9 @@ FFmpeg decode -> sound + motion -> candidates -> YOLOX check -> score
 | `start.bat` | First-run install, then launch |
 | `app.py` | API, job queue, storage, export |
 | `analyze.py` | Detection only; no web or database code |
-| `static/index.html` | Whole UI |
+| `static/index.html` | The page: markup, style and script |
+| `static/fonts/`, `static/icons/` | Sofia Sans and Sofia Sans Semi Condensed (OFL), and the four type icons |
+| `static/logo.svg` | The logo, used by the app and the README |
 | `models/yolox_s.onnx` | Object detector |
 | `tests/` | Sample match with known events, and its test |
 | `data/` | Database and playback previews, created at run time |
@@ -94,30 +97,62 @@ Most of the other suggestions are replays. Goal boxes have not been checked on r
 
 **Learning:** after 8 kept and 8 rejected suggestions, a logistic regression is fitted to those answers. New scores are then 40% fixed weights and 60% learned.
 
+## Screen and timeline
+
+- Always dark, in neutral charcoal. Matches on the left, player in the middle, moments on the right, timeline along the bottom.
+- Play and Export are chalk. Each type has one colour: Goal yellow, Shot orange, Save blue, Moment purple. Green means kept, and nothing else.
+- Fonts are Sofia Sans and Sofia Sans Semi Condensed, self-hosted. No build step and no outside request.
+- A match named `GAME 2 KUNING VS HITAM` shows as "Kuning vs Hitam", with a two-colour kit chip and "Game 2: 4 to review, 1 kept".
+- Panes are sized by the window, never by their content, so nothing moves when text or state changes. Keep it that way.
+- The wheel zooms the timeline at the cursor, from the whole match to 2 seconds. `Shift` + wheel moves it. `+` and `-` zoom, and `Z` switches between the clip and the whole match. There is no zoom slider. A clip end held at the edge scrolls the timeline.
+- Trim by dragging the coloured ends of the selected clip. The clip start and end fields can also be typed.
+- Selecting a moment moves the playhead to its tag. Play then runs that clip from its start and stops at its end. Keep or Reject goes to the first moment still to review.
+- `G`, `S`, `V` or `M`: on a selected suggestion still to review, with the playhead inside its clip, keeps it as that type. With the playhead exactly on a selected moment's tag, changes its type. Anywhere else, adds a kept moment at the playhead. Suggestions arrive as Moment until given a type.
+- While dragging, the player loads one frame at a time and then jumps to the newest position (`scrub` in `static/index.html`). Setting a new time on every mouse move cancels the frame being loaded, and nothing shows until the mouse stops.
+
+Measured in Chrome on 24 December 2026, 1080p at 60 fps: about 10 pictures per second with a keyframe every 2.5 s (GAME 8), and 19 to 27 with a keyframe every second (MATCH 5).
+
+## Clip length
+
+The first of these that is set: edges trimmed by hand, the moment's own length, the auto length of its type.
+
+| Rule | Value |
+|---|---|
+| Default auto lengths | Goal 5, Shot 8, Save 3, Moment 4 seconds |
+| Auto length range | 1 to 20 s, whole seconds, set with **Auto lengths** beside **Zoom to clip** |
+| Own length range | 0.5 to 20 s, decimals allowed, set on the selected row in Moments; **Reset** returns to the auto length |
+| Shortest clip | 0.5 s |
+| Placement | 60% before the tag, 40% after, shifted to stay inside the video |
+
+Changing an auto length moves every clip of that type at once, in every match, kept ones included, except moments with an own length or a hand trim.
+
 ## 6. Data model
 
 | Table | Fields |
 |---|---|
 | `video` | id, path (unique), folder, name, status, error, duration, curve, zones, reviewed |
-| `moment` | id, video_id, t, start, stop, kind, source, status, score, feats |
-| `setting` | k, v (open folder, clip padding, goal boxes per folder) |
+| `moment` | id, video_id, t, start, stop, len, kind, source, status, score, feats |
+| `setting` | k, v (open folder, `lengths`, goal boxes per folder) |
 
 - `video.status`: new, queued, working, ready, failed
-- `moment.kind`: goal, shot, save, skill, moment
+- `moment.kind`: goal, shot, save, moment
+- `moment.len`: own length, or empty. `start` and `stop` hold hand-trimmed edges only.
 - `moment.source`: auto, manual
 - `moment.status`: new, kept, rejected
 - Goal boxes are fractions of the frame (x, y, w, h from 0 to 1), so they do not depend on resolution.
 
 Running detection again replaces unreviewed suggestions only. Your decisions and tags stay.
 
+An older database is upgraded at first start: the `len` column is added, `skill` moments become `moment`, and clips that were never trimmed take the new auto lengths.
+
 ## 7. API
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/state` | Videos, progress, export status |
+| `GET /api/state` | Videos, progress, export status, `lengths` |
 | `POST /api/browse` | Open the Windows folder picker |
 | `POST /api/folder` | Load a folder |
-| `GET /api/video/{id}` | Moments, score curve, goal boxes |
+| `GET /api/video/{id}` | Moments (with `len`; `start` and `stop` null unless trimmed by hand), score curve, goal boxes |
 | `GET /api/video/{id}/file` | Stream the video with byte ranges |
 | `GET /api/video/{id}/thumb?t=seconds` | One small JPEG frame at `t` seconds |
 | `GET /api/video/{id}/wave` | The soundtrack as one PNG, scaled to its loudest point; 404 when silent |
@@ -125,9 +160,10 @@ Running detection again replaces unreviewed suggestions only. Your decisions and
 | `POST /api/video/{id}/zones` | Save goal boxes; scope is `video` or `folder` |
 | `POST /api/analyze` | Queue videos by id |
 | `POST /api/video/{id}/moment` | Add a manual tag |
-| `PATCH /api/moment/{id}` | Change start, stop, kind or status |
+| `PATCH /api/moment/{id}` | Change `kind`, `status`, `len` (number, or null to reset), or `start` and `stop` together |
 | `DELETE /api/moment/{id}` | Remove a manual tag |
-| `POST /api/pad` | Seconds before and after a tag |
+| `POST /api/lengths` | Auto lengths `{goal, shot, save, moment}` |
+| `GET /static/...` | Fonts, icons and logo |
 | `POST /api/export` | Start an export; `fast` is `true` for original quality (stream copy) or `false` for 1080p MP4 |
 
 ## 8. Export
@@ -135,14 +171,14 @@ Running detection again replaces unreviewed suggestions only. Your decisions and
 - Separate clips have two modes. **1080p MP4, cut at the exact time** (default) re-encodes to H.264 and AAC at 1080p, 30 fps, CRF 20. Cuts are frame-accurate and clips from different cameras can be joined. **Original quality, much faster** stream-copies: no quality loss, the source's format and file extension are kept, and it can start a few seconds early because it begins at the keyframe before the start.
 - The joined reel is always re-encoded.
 - In re-encoded output, other aspect ratios are padded, not stretched. Silent videos get a silent audio track.
-- Defaults are 8 seconds before the moment and 4 after.
+- Each clip is cut to the start and end shown on the timeline (see Clip length).
 - Source videos are never modified. Reels are numbered, not overwritten. A clip with the same video, time and type is replaced. If two clips in one export would get the same name, the second gets `" (2)"`.
 
 ## 9. Security and privacy
 
 - The server binds to `127.0.0.1` only.
 - The `Host` header must be `localhost` or `127.0.0.1`, which blocks DNS rebinding.
-- Requests from another site's `Origin`, or labelled as cross-site by `Sec-Fetch-Site`, are refused. This also covers images and video embedded by other sites. Every write needs an `X-GoalCut` header.
+- Requests from another site's `Origin`, or labelled as cross-site by `Sec-Fetch-Site`, are refused. This also covers images and video embedded by other sites. Every write needs an `X-Vicutera` header.
 - The browser asks for videos by id, never by file path.
 - There is no telemetry and no outbound request after installation.
 
@@ -165,9 +201,11 @@ Any later phase must keep all five.
 4. Clips from two videos with different resolutions join into one reel with working sound.
 5. Stopping during analysis and restarting loses no reviewed moment.
 6. A request with a foreign `Host` or `Origin` is refused.
-7. With the internet disconnected after installation, everything still works.
+7. With the internet disconnected after installation, everything still works, with fonts and icons shown.
+8. Each clip follows the Clip length rules, and the exported start and end match the timeline.
+9. An older database opens with its tags and decisions kept, and `skill` moments shown as Moment.
 
-Tests 2 to 6 are automated in `tests\test_app.py`, which starts the real server in a temporary folder. `GOALCUT_DATA` moves the data folder there. Run it with `.venv\Scripts\python.exe tests\test_app.py`.
+Tests 2 to 6 are automated in `tests\test_app.py`, which starts the real server in a temporary folder. `VICUTERA_DATA` moves the data folder there. Run it with `.venv\Scripts\python.exe tests\test_app.py`.
 
 ## 12. Risks
 
@@ -184,9 +222,11 @@ Tests 2 to 6 are automated in `tests\test_app.py`, which starts the real server 
 
 ## 13. Open decisions
 
-1. **Shell:** decided: stay in the browser. The earlier Go and Wails video cutter in this repository was replaced by GoalCut, and its lossless cut, trim handles, filmstrip and typed times were carried over.
+1. **Shell:** decided: stay in the browser. The app was called GoalCut until 24 December 2026. The earlier Go and Wails video cutter in this repository was replaced by Vicutera, and its lossless cut, trim handles, filmstrip and typed times were carried over.
 2. **Frontend:** keep one plain HTML file, or move to React, TypeScript, Vite and Zustand once the UI grows?
 3. **Export:** decided: separate clips have two modes. The default re-encodes for accurate cuts. "Original quality, much faster" stream-copies and cuts at keyframes. The joined reel is always re-encoded.
+
+4. **Design:** decided: the design handoff of 24 December 2026 is adopted, with three deliberate differences. The name stays Vicutera with its logo, the wheel zoom is kept, and the clip start and end fields stay editable.
 
 Decision 2 is unchanged. Recommendation: leave it as it is until the phase 2 gate passes.
 

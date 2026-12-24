@@ -15,6 +15,4 @@ video-demo/
 # markdown: scratch notes stay local; real docs ship
 *.md
 !README.md
-!CLAUDE.md
-!AGENTS.md
 !docs/*.md

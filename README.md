@@ -1,6 +1,8 @@
-# GoalCut
+<img src="static/logo.svg" width="72" alt="Vicutera logo">
 
-GoalCut finds key moments in football videos, lets you confirm each one with a single key, and exports clips or one joined reel. It runs on your Windows PC with no GPU, no Docker and no upload.
+# Vicutera
+
+Vicutera finds key moments in football videos, lets you confirm each one with a single key, and exports clips or one joined reel. It runs on your Windows PC with no GPU, no Docker and no upload.
 
 **Status:** version 0.1. `start.bat` and both tests run on Windows 11. On 8 real matches (114 minutes, moving camera, found by sound) it suggested all 21 goals among 44 suggestions. Recordings with music over them do not work; see [section 14](#14-known-limits-and-next-steps).
 
@@ -30,16 +32,16 @@ GoalCut finds key moments in football videos, lets you confirm each one with a s
 **You need:** Windows 10 or 11, 8 GB of memory, about 600 MB of disk space, and internet for the first start only.
 
 1. Install Python 3.12, 3.13 or 3.14 from [python.org](https://www.python.org/downloads/).
-2. Unzip GoalCut to a normal folder, for example `D:\Apps\goalcut`. Do not run it from inside the zip.
+2. Unzip Vicutera to a normal folder, for example `D:\Apps\vicutera`. Do not run it from inside the zip.
 3. Double-click `start.bat`. The first start creates a `.venv` folder and installs the libraries.
-4. Your browser opens at `http://127.0.0.1:8000`. GoalCut uses 127.0.0.1 because it avoids a short connection delay. `http://localhost:8000` also works.
+4. Your browser opens at `http://127.0.0.1:8000`. Vicutera uses 127.0.0.1 because it avoids a short connection delay. `http://localhost:8000` also works.
 
-Keep the black window open while you work. Close it to stop GoalCut.
+Keep the black window open while you work. Close it to stop Vicutera.
 
 **Manual start**, if you prefer a terminal:
 
 ```bat
-cd D:\Apps\goalcut
+cd D:\Apps\vicutera
 py -3 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe app.py
@@ -47,21 +49,21 @@ py -3 -m venv .venv
 
 Add `--no-browser` to the last line to stop the browser from opening by itself. `start.bat` passes its arguments on, so `start.bat --no-browser` works too.
 
-**Remove it:** delete the GoalCut folder. Your videos and `highlights` folders are not touched.
+**Remove it:** delete the Vicutera folder. Your videos and `highlights` folders are not touched.
 
 ## 2. Use
 
-1. **Open a folder.** Press the folder button at the top, then **Browse**, or paste a path and press **Open folder**. GoalCut reads videos directly in that folder, not in subfolders.
-2. **Mark the goals, if the camera stays still.** If it pans or zooms, skip this step: GoalCut then looks for loud moments instead. Open one video, press **Mark goals** and drag a box around each goal. Press **Save for whole folder**, or **Save for this video** if the camera stood somewhere else that day.
+1. **Open a folder.** Press the folder button at the top, then **Browse**, or paste a path and press **Open folder**. Vicutera reads videos directly in that folder, not in subfolders.
+2. **Mark the goals, if the camera stays still.** If it pans or zooms, skip this step: Vicutera then looks for loud moments instead. Open one video, press **Mark goals** and drag a box around each goal. Press **Save for whole folder**, or **Save for this video** if the camera stood somewhere else that day.
 3. **Find moments.** Press **Find moments in all**. Videos are processed one at a time, and you can review finished ones meanwhile.
-4. **Review.** Press `Y` to keep or `N` to reject. To keep and label in one step, press `G`, `S`, `V` or `K`. Each moment in the list on the right is a picture from the match. The timeline shows the clips, the picture and the sound; the blue line over the sound is how likely a moment is.
-5. **Add what it missed.** Press the same keys at any point in the video. The clip covers 8 seconds before to 4 seconds after.
-6. **Adjust the clip.** With a moment selected, drag the two white ends on the timeline (press `Z` to zoom in first), or type a start or end time (`65`, `1:05` or `1:05.5`). Press `[` or `]` to set the start or end to the current time. A clip is at least 1 second long.
+4. **Review.** Selecting a moment moves the playhead to its tag, and `Play` runs that clip from start to end. Press `Y` to keep or `N` to reject; Vicutera then goes to the first moment still to review. Suggestions arrive as **Moment**. To keep one and give it a type in one step, press `G`, `S`, `V` or `M` while the playhead is inside its clip. Rejected moments are hidden unless you tick **Rejected**. The timeline shows the clips, the picture and the sound; the line over the sound is how likely a moment is.
+5. **Add what it missed.** Press `G` (goal), `S` (shot), `V` (save) or `M` (moment) anywhere else in the video to add a kept moment there. With the playhead exactly on a selected moment's tag, the same keys change its type instead.
+6. **Adjust the clip.** A clip takes its length from its type (see section 4), with 60% before the tag and 40% after. To change one moment, use the `-` / number / `+` control on its row in **Moments**; **Reset** returns it to the type's length. To move one edge, roll the mouse wheel on the timeline to zoom in at the cursor, then drag a coloured end of the selected clip (hold it at the edge and the timeline keeps moving; the big picture follows while you drag), or type a start or end time (`65`, `1:05` or `1:05.5`). Press `[` or `]` to set the start or end to the current time. A clip is at least 0.5 seconds long.
 7. **Export.** Choose separate clips, one reel, or both. Separate clips can be cut at the exact time or copied at original quality (see section 11). Files go to a `highlights` folder beside your videos.
 
 **Drawing good goal boxes:** include the goal, the goal area and a little space in front. A box over half the pitch reacts to ordinary play and gives more false alarms.
 
-**Supported files:** MP4, MOV, MKV, AVI, M4V, MTS, M2TS, TS, WebM, WMV and 3GP. If your browser cannot play one, GoalCut makes a small preview copy. Detection and export still use the original.
+**Supported files:** MP4, MOV, MKV, AVI, M4V, MTS, M2TS, TS, WebM, WMV and 3GP. If your browser cannot play one, Vicutera makes a small preview copy. Detection and export still use the original.
 
 ## 3. Shortcuts
 
@@ -71,18 +73,29 @@ Add `--no-browser` to the last line to stop the browser from opening by itself. 
 | `J` / `L` | Slower / faster, from 0.5x to 4x |
 | `Left` / `Right` | Jump 5 seconds, or 1 second with `Shift` |
 | `Up` / `Down` | Previous / next moment |
-| `Y` / `N` | Keep / reject, then go to the next suggestion |
-| `G` / `S` / `V` / `K` | Goal / shot / save / skill |
+| `Y` / `N` | Keep / reject, then go to the first moment still to review |
+| `G` / `S` / `V` / `M` | Goal / shot / save / moment |
 | `[` / `]` | Set the clip start / end to the current time |
 | `Z` | Zoom the timeline to the clip, or back to the whole match |
+| Mouse wheel on the timeline | Zoom at the cursor, down to 2 seconds on screen. With `Shift`: move left or right |
+| `+` / `-` | Zoom the timeline in / out at the playhead |
 | `Left` / `Right` with a handle focused | Move that clip handle 0.1 s, or 1 s with `Shift` |
 | `Delete` | Remove a moment you tagged yourself |
 
 ## 4. Settings
 
-In the app, open **Shortcuts** to change the seconds before and after a tag. The change applies to new moments only.
+Press **Auto lengths**, beside **Zoom to clip**, to set how long each type's clip is.
 
-The other settings are constants in the code. Restart GoalCut after changing one.
+| Type | Key | Colour | Default |
+|---|---|---|---|
+| Goal | `G` | yellow | 5 s |
+| Shot | `S` | orange | 8 s |
+| Save | `V` | blue | 3 s |
+| Moment | `M` | purple | 4 s |
+
+Auto lengths are whole seconds from 1 to 20. A change applies at once to every clip of that type, in every match, kept ones included. Moments with their own length or a hand-trimmed edge stay as they are. A single moment's own length can be 0.5 to 20 seconds, decimals allowed. A clip near the start or end of the video is shifted to stay inside it.
+
+The other settings are constants in the code. Restart Vicutera after changing one.
 
 | Setting | File | Default | Effect |
 |---|---|---|---|
@@ -92,7 +105,7 @@ The other settings are constants in the code. Restart GoalCut after changing one
 | `DEFAULT_WEIGHTS` | `analyze.py` | see section 8 | How much each signal counts |
 | `PORT` | `app.py` | 8000 | Local web port |
 
-The app is always dark, so the match picture stands out.
+The app is always dark, in neutral charcoal, so it does not tint the footage. Play and Export are chalk white, each type has one colour, and green means kept. A file named like `GAME 2 KUNING VS HITAM` is listed as "Kuning vs Hitam" with a two-colour kit chip and a status such as "Game 2: 4 to review, 1 kept".
 
 ## 5. Troubleshooting
 
@@ -101,14 +114,16 @@ The app is always dark, so the match picture stands out.
 | "Python was not found" | Install Python from python.org, then run `start.bat` again |
 | Installation fails | Check the internet connection, delete `.venv`, run `start.bat` again |
 | It stopped working after moving the folder | Delete `.venv` and run `start.bat` again; it stores fixed paths |
-| Port 8000 is in use | Close the other program, or change `PORT` in `app.py` |
+| Port 8000 is in use | Vicutera may already be running: look for its black window. Otherwise close the other program, or change `PORT` in `app.py` |
+| "This page and the running app are different versions", or "Blocked" | Close every black Vicutera window, run `start.bat` once, then reload the page |
+| The picture changes slowly while you drag | Normal for recordings with few keyframes. Expect about 10 pictures per second, and up to 27 on easier files |
 | New videos do not appear | Press the folder button, then **Open folder** again |
-| "The sound looks like music" | The recording has music over it, so cheers cannot be heard. Tag by hand with `G`, `S`, `V` and `K` |
+| "The sound looks like music, so goals cannot be heard." | The recording has music over it. Tag by hand with `G`, `S`, `V` and `M` |
 | Goals are missed | Redraw the goal boxes closer to the goal, then lower `MIN_SCORE` to 0.22 and run **Find moments** again |
 | Too many false alarms | Make the boxes smaller, reject with `N`, or raise `MIN_SCORE` |
 | Camera was nudged during the match | Redraw the boxes and use **Save for this video** |
 | Camera pans or zooms all the time | Do not mark goals. If you already did, press **Mark goals**, **Clear**, then save |
-| You want a clean start | Close GoalCut and delete the `data` folder. This erases all tags and answers, not your videos |
+| You want a clean start | Close Vicutera and delete the `data` folder. This erases all tags and answers, not your videos |
 
 ---
 
@@ -120,7 +135,7 @@ The app is always dark, so the match picture stands out.
 |---|---|---|
 | Runtime | Python in a local `.venv` | 3.14 |
 | Server | FastAPI, Uvicorn, Starlette | 0.168.4, 0.58.0, 1.11.2 |
-| UI | One HTML file, plain JavaScript, no build step | none |
+| UI | One HTML file, plain JavaScript, self-hosted fonts and icons, no build step | none |
 | Video decode and cutting | FFmpeg from `imageio-ffmpeg` | 0.8.2 |
 | Motion analysis | OpenCV, NumPy | 5.1.0, 2.5.5 |
 | Object detection | YOLOX-S on ONNX Runtime, CPU | 1.32.0 |
@@ -133,7 +148,7 @@ The app is always dark, so the match picture stands out.
 ```mermaid
 flowchart TD
     UI["Browser UI<br>static/index.html"] -->|"HTTP on 127.0.0.1:8000"| API["FastAPI server<br>app.py"]
-    API --> DB[("SQLite<br>data/goalcut.db")]
+    API --> DB[("SQLite<br>data/vicutera.db")]
     API --> Q["Analysis worker<br>one video at a time"]
     API --> X["Export thread"]
     Q --> A["Detection<br>analyze.py"]
@@ -147,7 +162,9 @@ flowchart TD
 | `start.bat` | First-run install and launch |
 | `app.py` | API, job queue, storage, export |
 | `analyze.py` | Detection only; no web or database code |
-| `static/index.html` | The whole UI |
+| `static/index.html` | The page: markup, style and script |
+| `static/fonts/`, `static/icons/` | Sofia Sans fonts and the four type icons |
+| `static/logo.svg` | The logo, used by the app and this file |
 | `models/yolox_s.onnx` | Object detection model |
 | `tests/` | Sample match with known events, and its test |
 | `docs/` | Stack reasoning and the agent build specification |
@@ -186,36 +203,38 @@ A bonus of 0.20 x goal motion x loudness is added when both happen together, and
 
 ## 9. Data storage
 
-Everything is in `data/goalcut.db`.
+Everything is in `data/vicutera.db`. The app was called GoalCut before; an old `data/goalcut.db` is renamed at the first start, with all tags kept.
 
 | Table | Fields |
 |---|---|
 | `video` | id, path, folder, name, status, error, duration, curve, zones, reviewed |
-| `moment` | id, video_id, t, start, stop, kind, source, status, score, feats |
+| `moment` | id, video_id, t, start, stop, len, kind, source, status, score, feats |
 | `setting` | k, v |
 
 | Field | Values |
 |---|---|
 | `video.status` | new, queued, working, ready, failed |
-| `moment.kind` | goal, shot, save, skill, moment (unsorted) |
+| `moment.kind` | goal, shot, save, moment |
 | `moment.source` | auto, manual |
 | `moment.status` | new, kept, rejected |
 
+- `len` is a moment's own length, or empty. `start` and `stop` hold only edges trimmed by hand. Auto lengths are the `lengths` setting.
+- An older database is upgraded at the first start: `skill` moments become `moment`, and clips you never trimmed take the new auto lengths.
 - Times are in seconds. Goal boxes are stored as fractions of the frame, so they work at any resolution.
 - Running detection again replaces only suggestions you have not reviewed.
-- If GoalCut closes during detection, that video returns to "Not checked yet".
+- If Vicutera closes during detection, that video returns to "Not checked yet".
 - If a video file is gone when you open its folder again, its entry and moments are removed.
 
 ## 10. API
 
-Every request except `GET` needs the header `X-GoalCut: 1` and, where it has a body, JSON.
+Every request except `GET` needs the header `X-Vicutera: 1` and, where it has a body, JSON.
 
 | Method and path | Body | Purpose |
 |---|---|---|
-| `GET /api/state` | | Videos, progress and export status |
+| `GET /api/state` | | Videos, progress, export status and `lengths` |
 | `POST /api/browse` | `{}` | Open the folder picker |
 | `POST /api/folder` | `{folder}` | Load a folder |
-| `GET /api/video/{id}` | | Moments, score curve and goal boxes |
+| `GET /api/video/{id}` | | Moments (with `len`; `start` and `stop` are null unless trimmed by hand), score curve and goal boxes |
 | `GET /api/video/{id}/file` | | Stream the video; add `?preview=1` for the preview copy |
 | `GET /api/video/{id}/thumb?t=seconds` | | One small JPEG frame at `t` seconds |
 | `GET /api/video/{id}/wave` | | The soundtrack as one PNG; 404 when the video is silent |
@@ -223,17 +242,18 @@ Every request except `GET` needs the header `X-GoalCut: 1` and, where it has a b
 | `POST /api/video/{id}/zones` | `{zones: [{x,y,w,h}], scope}` | Save up to two goal boxes; scope is `video` or `folder` |
 | `POST /api/video/{id}/moment` | `{t, kind}` | Add a manual tag |
 | `POST /api/video/{id}/reviewed` | `{value}` | Mark a video as reviewed; the UI does not use this yet |
-| `PATCH /api/moment/{id}` | `{start, stop, kind, status}`, any of them | Edit a moment |
+| `PATCH /api/moment/{id}` | `kind`, `status`, `len` (a number, or null to reset), or `start` and `stop` together | Edit a moment |
 | `DELETE /api/moment/{id}` | | Delete a manual tag |
 | `POST /api/analyze` | `{ids}` | Queue videos for detection |
-| `POST /api/pad` | `{before, after}` | Clip padding, 1 to 60 seconds |
+| `POST /api/lengths` | `{goal, shot, save, moment}` | Auto length per type, 1 to 20 whole seconds |
+| `GET /static/...` | | Fonts, icons and logo |
 | `POST /api/export` | `{video_id, kinds, clips, reel, fast}` | Start an export; leave out `video_id` for the whole folder. `fast`: `true` for original quality, `false` for 1080p MP4 |
 
 Example from PowerShell:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/api/analyze -Method Post `
-  -Headers @{ "X-GoalCut" = "1" } -ContentType "application/json" -Body '{"ids":[1,2]}'
+  -Headers @{ "X-Vicutera" = "1" } -ContentType "application/json" -Body '{"ids":[1,2]}'
 ```
 
 ## 11. Export format
@@ -256,9 +276,9 @@ Invoke-RestMethod http://127.0.0.1:8000/api/analyze -Method Post `
 - The server listens on `127.0.0.1` only, so other devices cannot reach it.
 - Requests with a foreign `Host` or `Origin` are refused. This blocks DNS rebinding and other websites open in your browser.
 - API requests that the browser labels as coming from another site (`Sec-Fetch-Site`) are refused. This also covers images and video embedded by other sites.
-- Writes also need the `X-GoalCut` header.
+- Writes also need the `X-Vicutera` header.
 - Videos are requested by id, never by file path.
-- There is no telemetry. GoalCut makes no outbound request after installation.
+- There is no telemetry. Vicutera makes no outbound request after installation.
 - There is no login, and the database is not encrypted. Anyone using your Windows account can open both.
 
 ## 13. Development
@@ -271,7 +291,7 @@ Run the detection test:
 
 It analyses the two-minute sample match and passes when all 4 known events are found with no more than 7 suggestions.
 
-Run the app test. It starts the real server in a temporary folder and covers acceptance tests 2 to 6 in [docs/SPEC.md](docs/SPEC.md) section 11. It uses the `GOALCUT_DATA` environment variable to move the data folder there.
+Run the app test. It starts the real server in a temporary folder and covers acceptance tests 2 to 6, 8 and 9 in [docs/SPEC.md](docs/SPEC.md) section 11. It uses the `VICUTERA_DATA` environment variable to move the data folder there.
 
 ```bat
 .venv\Scripts\python.exe tests\test_app.py
@@ -280,11 +300,11 @@ Run the app test. It starts the real server in a temporary folder and covers acc
 | To change | Start in |
 |---|---|
 | A detection signal or weight | `final_score` and `analyze` in `analyze.py` |
-| A new moment type | `KINDS` in `app.py`, plus `KINDS`, the tag button and the key in `static/index.html` |
+| A new moment type | `KINDS` and its default length in `app.py`, plus `KINDS`, the tag button, key and colour in `static/index.html`, and an icon in `static/icons/` |
 | Clip quality or size | `cut` in `app.py` |
 | Screen layout or keys | `static/index.html` |
 
-**Using a coding agent:** open this folder and tell it to follow `CLAUDE.md` or `AGENTS.md`. Both point to [docs/SPEC.md](docs/SPEC.md), which holds the phases, acceptance tests and working rules.
+**Using a coding agent:** open this folder and tell it to read [docs/SPEC.md](docs/SPEC.md) first. It holds the phases, acceptance tests and working rules.
 
 > Read docs/SPEC.md. Run the acceptance tests in section 11 on this Windows PC, fix what fails, and stop for my approval at the phase 2 gate.
 
@@ -294,7 +314,7 @@ Run the app test. It starts the real server in a temporary folder and covers acc
 - The ball is tiny in a wide shot and is often not detected. Motion and sound do most of the work.
 - Corners and goal kicks can look like chances.
 - Goals nobody cheers are missed when the camera moves, because only sound is used there. So are chances that are not goals.
-- Music over a recording hides the cheers. GoalCut says so and leaves that video for tagging by hand.
+- Music over a recording hides the cheers. Vicutera says so and leaves that video for tagging by hand.
 - About half of the suggestions are not goals. Most are replays.
 - With one goal in view, the other half needs tagging by hand.
 
@@ -302,4 +322,4 @@ Run the app test. It starts the real server in a temporary folder and covers acc
 
 ## Licences
 
-YOLOX-S and OpenCV are Apache-2.0. FastAPI and ONNX Runtime are MIT. The bundled FFmpeg build includes x264 and is GPL: fine for private use, but review it before giving the app to others.
+YOLOX-S and OpenCV are Apache-2.0. FastAPI and ONNX Runtime are MIT. The bundled FFmpeg build includes x264 and is GPL: fine for private use, but review it before giving the app to others. The Sofia Sans fonts are under the SIL Open Font License.

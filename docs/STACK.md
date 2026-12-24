@@ -1,6 +1,6 @@
 # Tech stack
 
-GoalCut is a browser UI on a small Python server. Both run directly on Windows, on the CPU, and nothing is uploaded.
+Vicutera is a browser UI on a small Python server. Both run directly on Windows, on the CPU, and nothing is uploaded.
 
 ## Components
 
@@ -8,7 +8,8 @@ GoalCut is a browser UI on a small Python server. Both run directly on Windows, 
 |---|---|---|---|
 | Runtime | Python, in a local `.venv` | 3.14 (3.10+ expected to work) | The AI and video libraries are Python-first |
 | Server | FastAPI + Uvicorn + Starlette | 0.168.4 / 0.58.0 / 1.11.2 | Small, and serves video with byte ranges, so seeking works |
-| UI | One HTML file, plain JavaScript | none | No build step; the whole UI is one file an agent can read |
+| UI | One HTML file, plain JavaScript | none | No build step; markup, style and script are one file an agent can read |
+| Fonts and icons | Sofia Sans, Sofia Sans Semi Condensed and SVG icons in `static/` | none | Self-hosted, so the page makes no outside request |
 | Video cutting | FFmpeg via `imageio-ffmpeg` | 0.8.2 | The Windows package carries `ffmpeg.exe`, so there is no separate install |
 | Motion analysis | OpenCV + NumPy | 5.1.0 / 2.5.5 | Background subtraction suits a fixed camera and is cheap on a CPU |
 | Object detection | YOLOX-S on ONNX Runtime (CPU) | 1.32.0 | Finds people and ball without PyTorch; model is a 34 MB file |
@@ -40,6 +41,8 @@ GoalCut is a browser UI on a small Python server. Both run directly on Windows, 
 
 On 2 cloud CPU cores, a 10-minute 720p synthetic video took 15 seconds to analyse. YOLOX-S took about 240 ms per frame, and runs only on the few seconds around each candidate. Expect 1080p or HEVC recordings to take longer.
 
+Without goal boxes only the sound is analysed. A real 13-minute 1080p match took about 1 second on the owner's Windows PC.
+
 ## Licences
 
 | Component | Licence |
@@ -47,4 +50,5 @@ On 2 cloud CPU cores, a 10-minute 720p synthetic video took 15 seconds to analys
 | YOLOX-S model | Apache-2.0 |
 | FastAPI, ONNX Runtime | MIT |
 | OpenCV | Apache-2.0 |
+| Sofia Sans, Sofia Sans Semi Condensed | SIL Open Font License |
 | FFmpeg build with x264 | GPL. Fine for private use; check it before distributing the app |

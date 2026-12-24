@@ -248,6 +248,6 @@ def analyze(path, zones, learned=None, progress=lambda stage, frac: None):
             found.append({"t": t, "score": round(s, 3), "feats": [round(v, 3) for v in feats]})
     # Real matches stay far below the limit. Loud peaks all the way through mean music, not a crowd.
     if by_sound and info["duration"] >= 300 and len(found) >= limit:
-        raise RuntimeError("The sound looks like music, so goals cannot be heard. Tag them by hand with G, S, V and K.")
+        raise RuntimeError("The sound looks like music, so goals cannot be heard.")
     return {"duration": info["duration"], "curve": [round(float(v), 3) for v in curve],
             "moments": sorted(found, key=lambda d: d["t"])}

@@ -1,4 +1,4 @@
-"""GoalCut: private, local football highlight cutter. Listens on 127.0.0.1 only."""
+"""Vicutera: private, local football highlight cutter. Listens on 127.0.0.1 only."""
 import json
 import math
 import os
@@ -21,16 +21,23 @@ import numpy as np
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import analyze as az
 
 ROOT = Path(__file__).parent
-DATA = Path(os.environ.get("GOALCUT_DATA", ROOT / "data"))   # tests point this at a temp folder
+DATA = Path(os.environ.get("VICUTERA_DATA", ROOT / "data"))   # tests point this at a temp folder
 DATA.mkdir(exist_ok=True)
+if (DATA / "goalcut.db").exists() and not (DATA / "vicutera.db").exists():
+    (DATA / "goalcut.db").rename(DATA / "vicutera.db")    # the app was called GoalCut before; keep the tags
 PORT = 8000
 EXT = {".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".ts", ".webm", ".wmv", ".3gp"}
-KINDS = {"goal", "shot", "save", "skill", "moment"}
+KINDS = {"goal", "shot", "save", "moment"}
+DEFAULT_LENGTHS = {"goal": 5, "shot": 8, "save": 3, "moment": 4}   # seconds
+BEFORE = 0.6                                                      # 60% of a clip is before the tag
+LEN_ERR = "A clip must be between half a second and 20 seconds long"
+TRIM_ERR = "A clip must be at least half a second long"
 jobs, export = queue.Queue(), {"state": "idle", "done": 0, "total": 0, "message": "", "folder": ""}
 progress = {}
 export_lock, preview_lock = threading.Lock(), threading.Lock()
@@ -38,7 +45,7 @@ export_lock, preview_lock = threading.Lock(), threading.Lock()
 
 @contextmanager
 def db():
-    c = sqlite3.connect(DATA / "goalcut.db", timeout=20)
+    c = sqlite3.connect(DATA / "vicutera.db", timeout=20)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON")
     try:
@@ -48,19 +55,8 @@ def db():
         c.close()
 
 
-with db() as c:
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS video(id INTEGER PRIMARY KEY, path TEXT UNIQUE, folder TEXT, name TEXT,
-      status TEXT DEFAULT 'new', error TEXT DEFAULT '', duration REAL DEFAULT 0, curve TEXT DEFAULT '[]',
-      zones TEXT, reviewed INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS moment(id INTEGER PRIMARY KEY, video_id INTEGER REFERENCES video(id) ON DELETE CASCADE,
-      t REAL, start REAL, stop REAL, kind TEXT, source TEXT, status TEXT, score REAL, feats TEXT);
-    CREATE TABLE IF NOT EXISTS setting(k TEXT PRIMARY KEY, v TEXT);
-    """)
-
-
 def reset_interrupted():
-    """Detection cut short by closing GoalCut goes back to "Not checked yet"."""
+    """Detection cut short by closing Vicutera goes back to "Not checked yet"."""
     with db() as c:
         c.execute("UPDATE video SET status='new' WHERE status IN ('queued','working')")
 
@@ -82,12 +78,51 @@ def set_setting(c, k, v):
     c.execute("INSERT INTO setting VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, json.dumps(v)))
 
 
+with db() as c:
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS video(id INTEGER PRIMARY KEY, path TEXT UNIQUE, folder TEXT, name TEXT,
+      status TEXT DEFAULT 'new', error TEXT DEFAULT '', duration REAL DEFAULT 0, curve TEXT DEFAULT '[]',
+      zones TEXT, reviewed INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS moment(id INTEGER PRIMARY KEY, video_id INTEGER REFERENCES video(id) ON DELETE CASCADE,
+      t REAL, start REAL, stop REAL, kind TEXT, source TEXT, status TEXT, score REAL, feats TEXT, len REAL);
+    CREATE TABLE IF NOT EXISTS setting(k TEXT PRIMARY KEY, v TEXT);
+    """)
+    c.execute("UPDATE moment SET kind='moment' WHERE kind='skill'")
+    c.execute("UPDATE video SET error='The sound looks like music, so goals cannot be heard.' WHERE error LIKE 'The sound looks like music%'")
+    if "len" not in [r["name"] for r in c.execute("PRAGMA table_info(moment)")]:
+        c.execute("ALTER TABLE moment ADD COLUMN len REAL")
+        # Moments still on the old automatic edges were never trimmed: they get no edges, so the length rules place them.
+        pad = get_setting(c, "pad", {"before": 8, "after": 4})
+        for m in c.execute("SELECT m.id,m.t,m.start,m.stop,v.duration FROM moment m JOIN video v ON v.id=m.video_id").fetchall():
+            t, a = m["t"], pad["after"]
+            if abs(m["start"] - max(0, t - pad["before"])) <= 0.05 and \
+                    min(abs(m["stop"] - (t + a)), abs(m["stop"] - min(m["duration"], t + a))) <= 0.05:
+                c.execute("UPDATE moment SET start=NULL,stop=NULL WHERE id=?", (m["id"],))
+        c.execute("DELETE FROM setting WHERE k='pad'")
+
+
 def zones_for(c, v):
     return json.loads(v["zones"]) if v["zones"] else get_setting(c, "zones:" + v["folder"], [])
 
 
-def pad(c):
-    return get_setting(c, "pad", {"before": 8, "after": 4})
+def lengths(c):
+    return {**DEFAULT_LENGTHS, **get_setting(c, "lengths", {})}
+
+
+def clip_span(m, lengths, duration):
+    """Start and stop of a clip. A hand trim wins; otherwise the clip is placed around the tag."""
+    if m.get("start") is not None:
+        return m["start"], m["stop"]
+    n = min(duration, m.get("len") or lengths[m["kind"]])
+    start = max(0, min(duration - n, m["t"] - n * BEFORE))
+    return start, start + n
+
+
+def num(v):
+    """The value as a float when it is a finite JSON number, else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return float(v)
 
 
 def video_or_404(c, vid):
@@ -114,16 +149,13 @@ def worker():
                 zones, weights = zones_for(c, v), learned(c)
             res = az.analyze(v["path"], zones, weights, lambda s, f: progress.__setitem__(vid, [s, round(f, 2)]))
             with db() as c:
-                p = pad(c)
                 c.execute("DELETE FROM moment WHERE video_id=? AND source='auto' AND status='new'", (vid,))
                 old = [r["t"] for r in c.execute("SELECT t FROM moment WHERE video_id=?", (vid,))]
                 for m in res["moments"]:
                     if any(abs(m["t"] - o) < 6 for o in old):
                         continue
-                    c.execute("INSERT INTO moment(video_id,t,start,stop,kind,source,status,score,feats)"
-                              " VALUES(?,?,?,?,'moment','auto','new',?,?)",
-                              (vid, m["t"], max(0, m["t"] - p["before"]), min(res["duration"], m["t"] + p["after"]),
-                               m["score"], json.dumps(m["feats"])))
+                    c.execute("INSERT INTO moment(video_id,t,kind,source,status,score,feats)"
+                              " VALUES(?,?,'moment','auto','new',?,?)", (vid, m["t"], m["score"], json.dumps(m["feats"])))
                 c.execute("UPDATE video SET status='ready',duration=?,curve=? WHERE id=?",
                           (res["duration"], json.dumps(res["curve"]), vid))
         except Exception as e:
@@ -136,6 +168,7 @@ def worker():
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
 @app.middleware("http")
@@ -147,8 +180,8 @@ async def same_origin(req: Request, call_next):
     # Image and video tags on other sites send no Origin header, but browsers label them here.
     if req.url.path.startswith("/api/") and req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
         return JSONResponse({"detail": "Blocked: request came from another site"}, 403)
-    if req.method != "GET" and req.headers.get("x-goalcut") != "1":
-        return JSONResponse({"detail": "Blocked"}, 403)
+    if req.method != "GET" and req.headers.get("x-vicutera") != "1":
+        return JSONResponse({"detail": "This page and the running app are different versions. Close the black window, run start.bat, then reload this page."}, 403)
     return await call_next(req)
 
 
@@ -167,7 +200,7 @@ def state():
                          (folder,)).fetchall()
         n = c.execute("SELECT COUNT(*) FROM moment WHERE source='auto' AND status IN('kept','rejected')").fetchone()[0]
         return {"folder": folder, "videos": [{**dict(r), "progress": progress.get(r["id"])} for r in rows],
-                "pad": pad(c), "export": export, "answers": n, "learning": learned(c) is not None}
+                "lengths": lengths(c), "export": export, "answers": n, "learning": learned(c) is not None}
 
 
 @app.post("/api/browse")
@@ -211,7 +244,7 @@ def set_folder(b: dict = Body(...)):
 def video(vid: int):
     with db() as c:
         v = video_or_404(c, vid)
-        ms = c.execute("SELECT id,t,start,stop,kind,source,status,score,feats FROM moment WHERE video_id=? ORDER BY t",
+        ms = c.execute("SELECT id,t,start,stop,len,kind,source,status,score,feats FROM moment WHERE video_id=? ORDER BY t",
                        (vid,)).fetchall()
         return {"id": vid, "name": v["name"], "status": v["status"], "duration": v["duration"],
                 "curve": json.loads(v["curve"]), "step": az.STEP, "zones": zones_for(c, v), "own_zones": bool(v["zones"]),
@@ -248,7 +281,7 @@ def wave(vid: int):
     with db() as c:
         v = video_or_404(c, vid)
     r = subprocess.run([az.FFMPEG, "-loglevel", "error", "-nostdin", "-i", v["path"], "-filter_complex",
-                        "[0:a:0]aresample=8000,aformat=channel_layouts=mono,showwavespic=s=4000x600:colors=white:scale=lin:filter=peak",
+                        "[0:a:0]aresample=8000,aformat=channel_layouts=mono,showwavespic=s=16000x200:colors=white:scale=lin:filter=peak",
                         "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], capture_output=True)
     if r.returncode or not r.stdout:
         raise HTTPException(404, "This video has no sound")
@@ -315,13 +348,13 @@ def reviewed(vid: int, b: dict = Body(...)):
 def add_moment(vid: int, b: dict = Body(...)):
     if b["kind"] not in KINDS:
         raise HTTPException(400, "Unknown moment type")
-    t = float(b["t"])
+    t = num(b["t"])
+    if t is None or t < 0:
+        raise HTTPException(400, "Bad time")
     with db() as c:
-        v, p = video_or_404(c, vid), pad(c)
-        end = v["duration"] or float(b.get("duration") or 0) or t + p["after"]
-        cur = c.execute("INSERT INTO moment(video_id,t,start,stop,kind,source,status,score,feats)"
-                        " VALUES(?,?,?,?,?,'manual','kept',1,'[]')",
-                        (vid, t, max(0, t - p["before"]), min(end, t + p["after"]), b["kind"]))
+        video_or_404(c, vid)
+        cur = c.execute("INSERT INTO moment(video_id,t,kind,source,status,score,feats)"
+                        " VALUES(?,?,?,'manual','kept',1,'[]')", (vid, t, b["kind"]))
         return {"id": cur.lastrowid}
 
 
@@ -331,11 +364,25 @@ def edit_moment(mid: int, b: dict = Body(...)):
         m = c.execute("SELECT * FROM moment WHERE id=?", (mid,)).fetchone()
         if not m:
             raise HTTPException(404, "That moment was removed")
-        start, stop = float(b.get("start", m["start"])), float(b.get("stop", m["stop"]))
         kind, status = b.get("kind", m["kind"]), b.get("status", m["status"])
-        if kind not in KINDS or status not in ("new", "kept", "rejected") or start < 0 or stop - start < 0.99:   # the UI rounds to 0.01
-            raise HTTPException(400, "A clip must be at least 1 second long")
-        c.execute("UPDATE moment SET start=?,stop=?,kind=?,status=? WHERE id=?", (start, stop, kind, status, mid))
+        if kind not in KINDS or status not in ("new", "kept", "rejected"):
+            raise HTTPException(400, "Unknown moment type or status")
+        if ("start" in b) != ("stop" in b) or ("len" in b and "start" in b):
+            raise HTTPException(400, "Send start and stop together, or a length alone")
+        if "len" in b:      # null is Reset: back to the type's length around the tag
+            n = num(b["len"])
+            if b["len"] is not None and (n is None or not 0.5 <= n <= 20):
+                raise HTTPException(400, LEN_ERR)
+            span = {"start": None, "stop": None, "len": n}
+        elif "start" in b:
+            s, e = num(b["start"]), num(b["stop"])
+            if s is None or e is None or s < 0 or e - s < 0.49:    # the UI rounds to 0.01
+                raise HTTPException(400, TRIM_ERR)
+            span = {"start": s, "stop": e, "len": None}
+        else:
+            span = {"start": m["start"], "stop": m["stop"], "len": m["len"]}
+        c.execute("UPDATE moment SET kind=:kind,status=:status,start=:start,stop=:stop,len=:len WHERE id=:id",
+                  {**span, "kind": kind, "status": status, "id": mid})
     return {"ok": True}
 
 
@@ -346,12 +393,16 @@ def delete_moment(mid: int):
     return {"ok": True}
 
 
-@app.post("/api/pad")
-def save_pad(b: dict = Body(...)):
-    v = {k: min(60.0, max(1.0, float(b[k]))) for k in ("before", "after")}
+@app.post("/api/lengths")
+def save_lengths(b: dict = Body(...)):
+    if set(b) - set(DEFAULT_LENGTHS):
+        raise HTTPException(400, "Unknown moment type")
+    if any(num(v) is None for v in b.values()):
+        raise HTTPException(400, "A length must be a number")
     with db() as c:
-        set_setting(c, "pad", v)
-    return v
+        merged = {**lengths(c), **{k: round(min(20, max(1, num(v)))) for k, v in b.items()}}
+        set_setting(c, "lengths", merged)
+    return merged
 
 
 def cut(src, start, stop, out, has_audio):
@@ -392,7 +443,7 @@ def clip_name(r, ext, used):
 
 
 def run_export(rows, folder, clips, reel, fast=False):
-    tmp = Path(tempfile.mkdtemp(prefix="goalcut-"))
+    tmp = Path(tempfile.mkdtemp(prefix="vicutera-"))
     try:
         folder.mkdir(parents=True, exist_ok=True)
         audio, parts, used = {}, [], set()
@@ -434,14 +485,21 @@ def start_export(b: dict = Body(...)):
         raise HTTPException(400, "Choose at least one moment type and one output")
     with db() as c:
         folder = get_setting(c, "folder", "")
-        q = (f"SELECT m.*,v.path,v.name FROM moment m JOIN video v ON v.id=m.video_id WHERE m.status='kept' AND v.folder=?"
+        q = (f"SELECT m.*,v.path,v.name,v.duration FROM moment m JOIN video v ON v.id=m.video_id WHERE m.status='kept' AND v.folder=?"
              f" AND m.kind IN({','.join('?' * len(kinds))})")
         args = [folder, *kinds]
         if b.get("video_id"):
             q += " AND v.id=?"
             args.append(int(b["video_id"]))
-        rows = [dict(r) for r in c.execute(q + " ORDER BY v.name,m.start", args)]
+        rows = [dict(r) for r in c.execute(q, args)]
         stems = [Path(r["name"]).stem.lower() for r in c.execute("SELECT name FROM video WHERE folder=?", (folder,))]
+        L = lengths(c)
+    dur = {}
+    for r in rows:      # the same spans as the timeline; a video with no stored duration is probed once
+        if r["path"] not in dur:
+            dur[r["path"]] = r["duration"] or az.probe(r["path"])["duration"]
+        r["start"], r["stop"] = clip_span(r, L, dur[r["path"]])
+    rows.sort(key=lambda r: (r["name"], r["start"]))
     for r in rows:      # match.mp4 and match.avi must not replace each other's clips
         stem = Path(r["name"]).stem
         r["stem"] = r["name"] if stems.count(stem.lower()) > 1 else stem
@@ -459,10 +517,10 @@ def start_export(b: dict = Body(...)):
 if __name__ == "__main__":
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", PORT)) == 0:
-            sys.exit(f"Port {PORT} is in use. GoalCut may already be running: http://127.0.0.1:{PORT}")
+            sys.exit(f"Port {PORT} is in use. Vicutera may already be running: http://127.0.0.1:{PORT}")
     reset_interrupted()
     threading.Thread(target=worker, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(1.2, webbrowser.open, [f"http://127.0.0.1:{PORT}"]).start()
-    print(f"GoalCut is running at http://127.0.0.1:{PORT}  (close this window to stop)")
+    print(f"Vicutera is running at http://127.0.0.1:{PORT}  (close this window to stop)")
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

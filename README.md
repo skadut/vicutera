@@ -1,325 +1,235 @@
-<img src="static/logo.svg" width="72" alt="Vicutera logo">
+<p align="center">
+  <img src="static/logo.svg" width="96" alt="Vicutera logo: a V whose centre is a blue playhead">
+</p>
 
-# Vicutera
+<h1 align="center">Vicutera</h1>
 
-Vicutera finds key moments in football videos, lets you confirm each one with a single key, and exports clips or one joined reel. It runs on your Windows PC with no GPU, no Docker and no upload.
+<h3 align="center">Your matches. Your highlights. Your computer.</h3>
 
-**Status:** version 0.1. `start.bat` and both tests run on Windows 11. On 8 real matches (114 minutes, moving camera, found by sound) it suggested all 21 goals among 44 suggestions. Recordings with music over them do not work; see [section 14](#14-known-limits-and-next-steps).
+<p align="center">
+  <b>Finds the big moments in football videos, cuts them, and puts them together with music.</b><br>
+  Runs on a normal Windows laptop. No graphics card, no account, no upload.
+</p>
 
-## Contents
+<p align="center">
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-3b82f6?style=flat-square">
+  <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/Python-3.12%20to%203.14-3b82f6?style=flat-square">
+  <img alt="Works offline" src="https://img.shields.io/badge/works-offline-1b1c1d?style=flat-square">
+  <img alt="Runs on the CPU" src="https://img.shields.io/badge/runs%20on-CPU-1b1c1d?style=flat-square">
+  <img alt="Version 0.1" src="https://img.shields.io/badge/version-0.1-1b1c1d?style=flat-square">
+</p>
 
-1. [Install](#1-install)
-2. [Use](#2-use)
-3. [Shortcuts](#3-shortcuts)
-4. [Settings](#4-settings)
-5. [Troubleshooting](#5-troubleshooting)
-6. [Tech stack](#6-tech-stack)
-7. [Architecture](#7-architecture)
-8. [How detection works](#8-how-detection-works)
-9. [Data storage](#9-data-storage)
-10. [API](#10-api)
-11. [Export format](#11-export-format)
-12. [Security and privacy](#12-security-and-privacy)
-13. [Development](#13-development)
-14. [Known limits and next steps](#14-known-limits-and-next-steps)
+<p align="center">
+  <img src="docs/images/demo.webp" alt="Animated demo: a suggestion is kept as a goal, gets a note and an arrow drawn on the frozen picture, plays in the Edit tab, and is found again by searching the Report" width="100%">
+  <br>
+  <sub>25 seconds with Vicutera: keep a goal, write a note, draw on it, play the reel, find it again.</sub>
+</p>
 
----
+<p align="center">
+  <a href="#find-the-moments">Find</a> ·
+  <a href="#trim-to-the-tenth-of-a-second">Trim</a> ·
+  <a href="#draw-on-the-picture">Draw</a> ·
+  <a href="#edit-the-reel-and-add-music">Edit and music</a> ·
+  <a href="#look-back-at-every-match">Report</a> ·
+  <a href="#export">Export</a> ·
+  <a href="#private-by-design">Privacy</a> ·
+  <a href="#how-well-it-works">Results</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/GUIDE.md">Full guide</a>
+</p>
 
-# User guide
+<br>
 
-## 1. Install
+## Find the moments
 
-**You need:** Windows 10 or 11, 8 GB of memory, about 600 MB of disk space, and internet for the first start only.
+Open a folder of match videos and press **Find moments in all**. Vicutera listens for cheers and whistles, suggests the moments worth a look, and jumps you from one to the next. You decide with one key.
+
+<p align="center">
+  <img src="docs/images/cut.jpg" alt="The Cut tab: two matches on the left, the ball in the net in the player with an arrow and a circle drawn on it, a list of moments with a note under it on the right, and the timeline below" width="100%">
+  <br>
+  <sub>The Cut tab, stopped on a goal that Vicutera found by its cheer, with its drawing and note.</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### <img src="static/icons/goal.svg" width="26" alt=""> One key per decision
+`Y` keeps and `N` rejects. `G`, `S`, `V` and `M` keep a suggestion as a **goal**, **shot**, **save** or **moment**, or tag one it missed.
+
+</td>
+<td width="50%" valign="top">
+
+### <img src="static/icons/shot.svg" width="26" alt=""> Moving or still camera
+A camera that follows play is judged by sound. If yours stays still, mark both goals once and Vicutera also watches the movement, the players and the ball there.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### <img src="static/icons/save.svg" width="26" alt=""> Learns from you
+After 8 kept and 8 rejected suggestions, it starts scoring new ones by your answers. All of it happens on your computer.
+
+</td>
+<td width="50%" valign="top">
+
+### <img src="static/icons/moment.svg" width="26" alt=""> One folder, one project
+Every folder saves itself as you work. Switch to another one and come back: tags, trims, notes and edits are where you left them.
+
+</td>
+</tr>
+</table>
+
+**Write a note on any moment.** Press `T` and type what you want to remember: who started it, what went wrong, what to show the team. The note stays with the moment, shows in every list, and is never printed in the video.
+
+<br>
+
+## Trim to the tenth of a second
+
+Each type gets its own clip length: 5 seconds for a goal, 8 for a shot, 3 for a save, 4 for anything else. Change those defaults, or one clip at a time.
+
+Roll the mouse wheel to zoom from the whole match down to 2 seconds, then drag a coloured edge. The picture follows while you drag.
+
+<p align="center">
+  <img src="docs/images/trim.jpg" alt="Timeline zoomed to about 15 seconds: a goal clip with yellow handles over film frames and the sound of the cheer" width="100%">
+  <br>
+  <sub>One goal, zoomed in. The cheer shows in the sound as the ball goes in.</sub>
+</p>
+
+<br>
+
+## Draw on the picture
+
+Press `D` on any moment. The picture freezes, and you draw arrows, circles or free lines on it to show a run, a gap or a player. In the exported clip the video stops there for as long as you choose, shows your drawing, and plays on.
+
+<p align="center">
+  <img src="docs/images/drawing.webp" alt="Animated highlight: play stops as the ball goes in, a red circle and a yellow arrow appear for three seconds, then play goes on" width="100%">
+  <br>
+  <sub>A finished highlight, straight from the export, with the time in the recording in the corner.</sub>
+</p>
+
+<br>
+
+## Edit the reel and add music
+
+The **Edit** tab takes every highlight you kept and plays them as one video.
+
+<p align="center">
+  <img src="docs/images/edit.jpg" alt="The Edit tab: a song and two separated clip sounds with volume sliders on the left, the reel in the middle, five clips in order on the right, and clips above sounds on the timeline" width="100%">
+  <br>
+  <sub>Five highlights from two matches, with a song under all of them. Both Coklat vs Kuning goals have their sound separated.</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### <img src="static/icons/edit.svg" width="26" alt=""> Put clips in order
+Drag them, or hide one without losing it. Your tags in Cut stay as they are.
+
+</td>
+<td width="50%" valign="top">
+
+### <img src="static/icons/music.svg" width="26" alt=""> Add your own sound
+A song, a cheer, your commentary. Drag it into place, trim its ends, set its volume, fade it out. It snaps to the start of a clip.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### <img src="static/icons/sound.svg" width="26" alt=""> Separate a clip's sound
+Take the sound out of a clip and edit it by itself: move it, trim it, change its volume, or remove it. Join it again whenever you like.
+
+</td>
+<td width="50%" valign="top">
+
+### <img src="static/icons/cut.svg" width="26" alt=""> Zoom in to the millisecond
+Roll the mouse wheel until half a second fills the timeline, then drag an edge, or type an exact time such as `1:05.250`.
+
+</td>
+</tr>
+</table>
+
+Press `Space` to hear the whole reel with every sound before you export it.
+
+<br>
+
+## Look back at every match
+
+The **Report** tab puts every kept moment of the folder on one page: goals, shots and saves counted per match, with your notes and drawings.
+
+<p align="center">
+  <img src="docs/images/report.jpg" alt="The Report tab: a table of goals, shots, saves and moments per match on the left, and a list of moments with pictures and notes on the right" width="100%">
+  <br>
+  <sub>Search by note, match or type. Click a moment to open it.</sub>
+</p>
+
+Press **Print** to put it on paper or save it as a PDF for the team.
+
+<br>
+
+## Export
+
+| You get | How |
+|---|---|
+| **Separate clips** | One file per moment, named by match, time and type |
+| **A joined reel** | All kept moments in match order |
+| **An edited reel** | Your order, your music, one 1080p MP4 |
+
+Clips and the joined reel come in **1080p** with exact cuts, or in **original quality**, copied without re-encoding. Original quality takes a fraction of the time, but a clip can start a few seconds early.
+
+Tick **Time in the recording** to show a small clock such as `12:34` in the corner. It is off unless you ask for it.
+
+Files go into a `highlights` folder next to your videos. The videos themselves are never changed.
+
+<br>
+
+## Private by design
+
+- Everything runs on `127.0.0.1`. Other devices on your network cannot open it.
+- Nothing is uploaded, and there is no tracking.
+- The internet is needed once, to install.
+
+<br>
+
+## How well it works
+
+Measured on 8 real matches (114 minutes, moving camera, found by sound alone):
+
+| | |
+|---|---|
+| Goals suggested | 21 of 21 |
+| Suggestions in total | 44, so about half are replays or near misses you reject |
+| Time to check a 17-minute match | About 1 second, by sound |
+| Edited reel of 42 seconds, 8 clips and 2 sounds | 12 seconds to export |
+
+Times are from a laptop with an Intel Core Ultra 7 265U.
+
+**What it does not do:** it is not a camera, does not follow the ball or name players, and does not count passes or possession. The numbers in the report are the moments you kept. It only knows football. Recordings with music already over them hide the cheers, so those need tagging by hand.
+
+<br>
+
+## Quick start
+
+You need Windows 10 or 11, 8 GB of memory and about 600 MB of disk space.
 
 1. Install Python 3.12, 3.13 or 3.14 from [python.org](https://www.python.org/downloads/).
-2. Unzip Vicutera to a normal folder, for example `D:\Apps\vicutera`. Do not run it from inside the zip.
-3. Double-click `start.bat`. The first start creates a `.venv` folder and installs the libraries.
-4. Your browser opens at `http://127.0.0.1:8000`. Vicutera uses 127.0.0.1 because it avoids a short connection delay. `http://localhost:8000` also works.
+2. Download this repository and unzip it to a normal folder.
+3. Double-click `start.bat`. The first start installs what it needs, then your browser opens.
+4. Choose a folder of match videos and press **Find moments in all**.
 
-Keep the black window open while you work. Close it to stop Vicutera.
+Press **Exit** at the top of the page when you are done.
 
-**Manual start**, if you prefer a terminal:
+<br>
 
-```bat
-cd D:\Apps\vicutera
-py -3 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe app.py
-```
+## More
 
-Add `--no-browser` to the last line to stop the browser from opening by itself. `start.bat` passes its arguments on, so `start.bat --no-browser` works too.
-
-**Remove it:** delete the Vicutera folder. Your videos and `highlights` folders are not touched.
-
-## 2. Use
-
-1. **Open a folder.** Press the folder button at the top, then **Browse**, or paste a path and press **Open folder**. Vicutera reads videos directly in that folder, not in subfolders.
-2. **Mark the goals, if the camera stays still.** If it pans or zooms, skip this step: Vicutera then looks for loud moments instead. Open one video, press **Mark goals** and drag a box around each goal. Press **Save for whole folder**, or **Save for this video** if the camera stood somewhere else that day.
-3. **Find moments.** Press **Find moments in all**. Videos are processed one at a time, and you can review finished ones meanwhile.
-4. **Review.** Selecting a moment moves the playhead to its tag, and `Play` runs that clip from start to end. Press `Y` to keep or `N` to reject; Vicutera then goes to the first moment still to review. Suggestions arrive as **Moment**. To keep one and give it a type in one step, press `G`, `S`, `V` or `M` while the playhead is inside its clip. Rejected moments are hidden unless you tick **Rejected**. The timeline shows the clips, the picture and the sound; the line over the sound is how likely a moment is.
-5. **Add what it missed.** Press `G` (goal), `S` (shot), `V` (save) or `M` (moment) anywhere else in the video to add a kept moment there. With the playhead exactly on a selected moment's tag, the same keys change its type instead.
-6. **Adjust the clip.** A clip takes its length from its type (see section 4), with 60% before the tag and 40% after. To change one moment, use the `-` / number / `+` control on its row in **Moments**; **Reset** returns it to the type's length. To move one edge, roll the mouse wheel on the timeline to zoom in at the cursor, then drag a coloured end of the selected clip (hold it at the edge and the timeline keeps moving; the big picture follows while you drag), or type a start or end time (`65`, `1:05` or `1:05.5`). Press `[` or `]` to set the start or end to the current time. A clip is at least 0.5 seconds long.
-7. **Export.** Choose separate clips, one reel, or both. Separate clips can be cut at the exact time or copied at original quality (see section 11). Files go to a `highlights` folder beside your videos.
-
-**Drawing good goal boxes:** include the goal, the goal area and a little space in front. A box over half the pitch reacts to ordinary play and gives more false alarms.
-
-**Supported files:** MP4, MOV, MKV, AVI, M4V, MTS, M2TS, TS, WebM, WMV and 3GP. If your browser cannot play one, Vicutera makes a small preview copy. Detection and export still use the original.
-
-## 3. Shortcuts
-
-| Key | Action |
+| Document | What is in it |
 |---|---|
-| `Space` | Play or pause |
-| `J` / `L` | Slower / faster, from 0.5x to 4x |
-| `Left` / `Right` | Jump 5 seconds, or 1 second with `Shift` |
-| `Up` / `Down` | Previous / next moment |
-| `Y` / `N` | Keep / reject, then go to the first moment still to review |
-| `G` / `S` / `V` / `M` | Goal / shot / save / moment |
-| `[` / `]` | Set the clip start / end to the current time |
-| `Z` | Zoom the timeline to the clip, or back to the whole match |
-| Mouse wheel on the timeline | Zoom at the cursor, down to 2 seconds on screen. With `Shift`: move left or right |
-| `+` / `-` | Zoom the timeline in / out at the playhead |
-| `Left` / `Right` with a handle focused | Move that clip handle 0.1 s, or 1 s with `Shift` |
-| `Delete` | Remove a moment you tagged yourself |
+| [Guide](docs/GUIDE.md) | Every feature, all shortcuts, settings, troubleshooting, and how detection works |
+| [Tech stack](docs/STACK.md) | What it is built with, and why |
+| [Specification](docs/SPEC.md) | Rules, API and acceptance tests, for developers and coding agents |
 
-## 4. Settings
-
-Press **Auto lengths**, beside **Zoom to clip**, to set how long each type's clip is.
-
-| Type | Key | Colour | Default |
-|---|---|---|---|
-| Goal | `G` | yellow | 5 s |
-| Shot | `S` | orange | 8 s |
-| Save | `V` | blue | 3 s |
-| Moment | `M` | purple | 4 s |
-
-Auto lengths are whole seconds from 1 to 20. A change applies at once to every clip of that type, in every match, kept ones included. Moments with their own length or a hand-trimmed edge stay as they are. A single moment's own length can be 0.5 to 20 seconds, decimals allowed. A clip near the start or end of the video is shifted to stay inside it.
-
-The other settings are constants in the code. Restart Vicutera after changing one.
-
-| Setting | File | Default | Effect |
-|---|---|---|---|
-| `MIN_SCORE` | `analyze.py` | 0.28 | Lower shows more suggestions; higher shows fewer |
-| `MAX_SUGGESTIONS` | `analyze.py` | 14 | Limit per 10 minutes of video |
-| `MIN_GAP` | `analyze.py` | 10.0 | Minimum seconds between suggestions |
-| `DEFAULT_WEIGHTS` | `analyze.py` | see section 8 | How much each signal counts |
-| `PORT` | `app.py` | 8000 | Local web port |
-
-The app is always dark, in neutral charcoal, so it does not tint the footage. Play and Export are chalk white, each type has one colour, and green means kept. A file named like `GAME 2 KUNING VS HITAM` is listed as "Kuning vs Hitam" with a two-colour kit chip and a status such as "Game 2: 4 to review, 1 kept".
-
-## 5. Troubleshooting
-
-| Problem | What to do |
-|---|---|
-| "Python was not found" | Install Python from python.org, then run `start.bat` again |
-| Installation fails | Check the internet connection, delete `.venv`, run `start.bat` again |
-| It stopped working after moving the folder | Delete `.venv` and run `start.bat` again; it stores fixed paths |
-| Port 8000 is in use | Vicutera may already be running: look for its black window. Otherwise close the other program, or change `PORT` in `app.py` |
-| "This page and the running app are different versions", or "Blocked" | Close every black Vicutera window, run `start.bat` once, then reload the page |
-| The picture changes slowly while you drag | Normal for recordings with few keyframes. Expect about 10 pictures per second, and up to 27 on easier files |
-| New videos do not appear | Press the folder button, then **Open folder** again |
-| "The sound looks like music, so goals cannot be heard." | The recording has music over it. Tag by hand with `G`, `S`, `V` and `M` |
-| Goals are missed | Redraw the goal boxes closer to the goal, then lower `MIN_SCORE` to 0.22 and run **Find moments** again |
-| Too many false alarms | Make the boxes smaller, reject with `N`, or raise `MIN_SCORE` |
-| Camera was nudged during the match | Redraw the boxes and use **Save for this video** |
-| Camera pans or zooms all the time | Do not mark goals. If you already did, press **Mark goals**, **Clear**, then save |
-| You want a clean start | Close Vicutera and delete the `data` folder. This erases all tags and answers, not your videos |
-
----
-
-# Technical specification
-
-## 6. Tech stack
-
-| Part | Choice | Version tested |
-|---|---|---|
-| Runtime | Python in a local `.venv` | 3.14 |
-| Server | FastAPI, Uvicorn, Starlette | 0.168.4, 0.58.0, 1.11.2 |
-| UI | One HTML file, plain JavaScript, self-hosted fonts and icons, no build step | none |
-| Video decode and cutting | FFmpeg from `imageio-ffmpeg` | 0.8.2 |
-| Motion analysis | OpenCV, NumPy | 5.1.0, 2.5.5 |
-| Object detection | YOLOX-S on ONNX Runtime, CPU | 1.32.0 |
-| Storage | SQLite | built into Python |
-
-`requirements.txt` sets minimum versions, so a new install may pick newer ones. The reasons behind each choice are in [docs/STACK.md](docs/STACK.md).
-
-## 7. Architecture
-
-```mermaid
-flowchart TD
-    UI["Browser UI<br>static/index.html"] -->|"HTTP on 127.0.0.1:8000"| API["FastAPI server<br>app.py"]
-    API --> DB[("SQLite<br>data/vicutera.db")]
-    API --> Q["Analysis worker<br>one video at a time"]
-    API --> X["Export thread"]
-    Q --> A["Detection<br>analyze.py"]
-    A --> F["FFmpeg"]
-    A --> M["YOLOX-S model"]
-    X --> F
-```
-
-| Path | Role |
-|---|---|
-| `start.bat` | First-run install and launch |
-| `app.py` | API, job queue, storage, export |
-| `analyze.py` | Detection only; no web or database code |
-| `static/index.html` | The page: markup, style and script |
-| `static/fonts/`, `static/icons/` | Sofia Sans fonts and the four type icons |
-| `static/logo.svg` | The logo, used by the app and this file |
-| `models/yolox_s.onnx` | Object detection model |
-| `tests/` | Sample match with known events, and its test |
-| `docs/` | Stack reasoning and the agent build specification |
-| `data/` | Database and previews, created at run time |
-
-## 8. How detection works
-
-**With goal boxes (camera stays still):**
-
-A fixed camera means the goals never move in the frame, so motion inside a goal box is a strong and cheap signal. The slower AI model runs only on the few seconds that already look promising.
-
-1. **Sound.** Audio is reduced to 16 kHz mono. Each half second is compared with the 60 seconds around it, so 12 dB above normal counts as full loudness. A separate check looks for a whistle: a narrow tone between 2.0 and 4.6 kHz.
-2. **Motion.** Video is reduced to 480x270 grey at 4 frames per second. Changes against the background and the previous frame are measured in each goal box and over the whole pitch. Frames where over 35% of the picture changes are treated as a camera bump and skipped.
-3. **Normalising.** Each motion signal is scaled from 0 to 1 against that video's own typical level.
-4. **Timing.** A cheer up to 5 seconds later, or a whistle up to 6 seconds later, counts toward the action before it.
-5. **Candidates.** The highest scores are picked, at least 10 seconds apart.
-6. **AI check.** YOLOX-S looks at a full-resolution crop around the busier goal, one frame per second for 7 seconds, and counts people and looks for the ball.
-7. **Final score.** Candidates scoring 0.28 or above become suggestions.
-
-| Signal | Weight |
-|---|---|
-| Motion at goal | 0.42 |
-| Loudness | 0.28 |
-| Players at goal | 0.10 |
-| Ball at goal | 0.08 |
-| Whistle | 0.07 |
-| Motion over the pitch | 0.05 |
-
-A bonus of 0.20 x goal motion x loudness is added when both happen together, and the total is capped at 1.
-
-**Without goal boxes**, sound decides: the score is loudness plus 0.07 x whistle, and the picture is not analysed. A panning camera moves the whole frame, which hides real movement. This takes about a second per match, but it cannot find a quiet chance, and a replay with a cheer in it is suggested again. If the video has no sound either, whole-pitch motion is used at 60%, and results are weak.
-
-**Learning from you.** After at least 8 kept and 8 rejected suggestions, a small logistic regression is fitted to your answers. New scores then use 40% fixed weights and 60% learned weights. Moments you tag by hand are not used for learning.
-
-**Speed.** A 10-minute 720p synthetic video took 15 seconds on 2 cloud CPU cores. YOLOX-S took about 240 ms per frame. Expect longer for 1080p or HEVC.
-
-## 9. Data storage
-
-Everything is in `data/vicutera.db`. The app was called GoalCut before; an old `data/goalcut.db` is renamed at the first start, with all tags kept.
-
-| Table | Fields |
-|---|---|
-| `video` | id, path, folder, name, status, error, duration, curve, zones, reviewed |
-| `moment` | id, video_id, t, start, stop, len, kind, source, status, score, feats |
-| `setting` | k, v |
-
-| Field | Values |
-|---|---|
-| `video.status` | new, queued, working, ready, failed |
-| `moment.kind` | goal, shot, save, moment |
-| `moment.source` | auto, manual |
-| `moment.status` | new, kept, rejected |
-
-- `len` is a moment's own length, or empty. `start` and `stop` hold only edges trimmed by hand. Auto lengths are the `lengths` setting.
-- An older database is upgraded at the first start: `skill` moments become `moment`, and clips you never trimmed take the new auto lengths.
-- Times are in seconds. Goal boxes are stored as fractions of the frame, so they work at any resolution.
-- Running detection again replaces only suggestions you have not reviewed.
-- If Vicutera closes during detection, that video returns to "Not checked yet".
-- If a video file is gone when you open its folder again, its entry and moments are removed.
-
-## 10. API
-
-Every request except `GET` needs the header `X-Vicutera: 1` and, where it has a body, JSON.
-
-| Method and path | Body | Purpose |
-|---|---|---|
-| `GET /api/state` | | Videos, progress, export status and `lengths` |
-| `POST /api/browse` | `{}` | Open the folder picker |
-| `POST /api/folder` | `{folder}` | Load a folder |
-| `GET /api/video/{id}` | | Moments (with `len`; `start` and `stop` are null unless trimmed by hand), score curve and goal boxes |
-| `GET /api/video/{id}/file` | | Stream the video; add `?preview=1` for the preview copy |
-| `GET /api/video/{id}/thumb?t=seconds` | | One small JPEG frame at `t` seconds |
-| `GET /api/video/{id}/wave` | | The soundtrack as one PNG; 404 when the video is silent |
-| `POST /api/video/{id}/preview` | | Create the preview copy |
-| `POST /api/video/{id}/zones` | `{zones: [{x,y,w,h}], scope}` | Save up to two goal boxes; scope is `video` or `folder` |
-| `POST /api/video/{id}/moment` | `{t, kind}` | Add a manual tag |
-| `POST /api/video/{id}/reviewed` | `{value}` | Mark a video as reviewed; the UI does not use this yet |
-| `PATCH /api/moment/{id}` | `kind`, `status`, `len` (a number, or null to reset), or `start` and `stop` together | Edit a moment |
-| `DELETE /api/moment/{id}` | | Delete a manual tag |
-| `POST /api/analyze` | `{ids}` | Queue videos for detection |
-| `POST /api/lengths` | `{goal, shot, save, moment}` | Auto length per type, 1 to 20 whole seconds |
-| `GET /static/...` | | Fonts, icons and logo |
-| `POST /api/export` | `{video_id, kinds, clips, reel, fast}` | Start an export; leave out `video_id` for the whole folder. `fast`: `true` for original quality, `false` for 1080p MP4 |
-
-Example from PowerShell:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/api/analyze -Method Post `
-  -Headers @{ "X-Vicutera" = "1" } -ContentType "application/json" -Body '{"ids":[1,2]}'
-```
-
-## 11. Export format
-
-| Item | Value |
-|---|---|
-| Video | H.264, 1920x1080, 30 fps, CRF 20 |
-| Audio | AAC, 48 kHz stereo, 160 kbit/s |
-| Clip name | `match_a_01m05s_goal.mp4`, or the source's extension in original quality mode |
-| Reel name | `reel_001.mp4`, numbered so older reels are kept |
-
-- Separate clips have two modes. **1080p MP4, cut at the exact time** is the default and re-encodes, which makes cuts frame-accurate and lets clips from different cameras join into one reel. **Original quality, much faster** copies the stream: there is no quality loss, and the source's format and file extension are kept. It can start a few seconds early, because it begins at the keyframe before the start.
-- The joined reel is always re-encoded.
-- Re-encoded output pads other picture shapes, not stretches them. Silent videos get a silent audio track.
-- Exporting the same moment again replaces its clip. If two clips in one export would get the same name, the second gets ` (2)`.
-- Source videos are never changed.
-
-## 12. Security and privacy
-
-- The server listens on `127.0.0.1` only, so other devices cannot reach it.
-- Requests with a foreign `Host` or `Origin` are refused. This blocks DNS rebinding and other websites open in your browser.
-- API requests that the browser labels as coming from another site (`Sec-Fetch-Site`) are refused. This also covers images and video embedded by other sites.
-- Writes also need the `X-Vicutera` header.
-- Videos are requested by id, never by file path.
-- There is no telemetry. Vicutera makes no outbound request after installation.
-- There is no login, and the database is not encrypted. Anyone using your Windows account can open both.
-
-## 13. Development
-
-Run the detection test:
-
-```bat
-.venv\Scripts\python.exe tests\test_detection.py
-```
-
-It analyses the two-minute sample match and passes when all 4 known events are found with no more than 7 suggestions.
-
-Run the app test. It starts the real server in a temporary folder and covers acceptance tests 2 to 6, 8 and 9 in [docs/SPEC.md](docs/SPEC.md) section 11. It uses the `VICUTERA_DATA` environment variable to move the data folder there.
-
-```bat
-.venv\Scripts\python.exe tests\test_app.py
-```
-
-| To change | Start in |
-|---|---|
-| A detection signal or weight | `final_score` and `analyze` in `analyze.py` |
-| A new moment type | `KINDS` and its default length in `app.py`, plus `KINDS`, the tag button, key and colour in `static/index.html`, and an icon in `static/icons/` |
-| Clip quality or size | `cut` in `app.py` |
-| Screen layout or keys | `static/index.html` |
-
-**Using a coding agent:** open this folder and tell it to read [docs/SPEC.md](docs/SPEC.md) first. It holds the phases, acceptance tests and working rules.
-
-> Read docs/SPEC.md. Run the acceptance tests in section 11 on this Windows PC, fix what fails, and stop for my approval at the phase 2 gate.
-
-## 14. Known limits and next steps
-
-- A loud near miss can score as high as a goal, so you choose the label.
-- The ball is tiny in a wide shot and is often not detected. Motion and sound do most of the work.
-- Corners and goal kicks can look like chances.
-- Goals nobody cheers are missed when the camera moves, because only sound is used there. So are chances that are not goals.
-- Music over a recording hides the cheers. Vicutera says so and leaves that video for tagging by hand.
-- About half of the suggestions are not goals. Most are replays.
-- With one goal in view, the other half needs tagging by hand.
-
-**Next:** review a full folder and see whether it takes under 2 minutes per 10-minute video. Per-match results are in [docs/SPEC.md](docs/SPEC.md) section 5.
-
-## Licences
-
-YOLOX-S and OpenCV are Apache-2.0. FastAPI and ONNX Runtime are MIT. The bundled FFmpeg build includes x264 and is GPL: fine for private use, but review it before giving the app to others. The Sofia Sans fonts are under the SIL Open Font License.
+Built with Python, FastAPI, FFmpeg, OpenCV, YOLOX and one HTML page without a framework. Licences of the bundled parts are listed at the end of the [guide](docs/GUIDE.md#licences).

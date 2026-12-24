@@ -1,4 +1,5 @@
-"""Run: python tests/test_app.py. Drives the real server through SPEC section 11 tests 2 to 6 in a temp folder."""
+"""Run: python tests/test_app.py. Drives the real server through SPEC section 11 tests 2 to 6 and 8 to 16 in a temp folder."""
+import base64
 import atexit
 import json
 import os
@@ -19,6 +20,8 @@ TMP = Path(tempfile.mkdtemp(prefix="vicutera-test-"))
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)   # also runs when an assert fails
 os.environ["VICUTERA_DATA"] = str(TMP / "data")
 sys.path.insert(0, str(HERE.parent))
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 import uvicorn  # noqa: E402
 
 import analyze as az  # noqa: E402
@@ -107,6 +110,15 @@ wait("analysis", lambda: ok(f"/api/video/{va}")["status"] in ("ready", "failed")
 v = ok(f"/api/video/{va}")
 assert v["status"] == "ready" and len(v["moments"]) >= 4, v["status"]
 
+# Test 13: detecting again replaces the suggestions, but not one with a note
+noted, count = v["moments"][1]["id"], len(v["moments"])
+ok(f"/api/moment/{noted}", {"note": "Show the team"}, "PATCH")
+ok("/api/analyze", {"ids": [va]})
+wait("second analysis", lambda: ok(f"/api/video/{va}")["status"] in ("ready", "failed"))
+v = ok(f"/api/video/{va}")
+assert v["status"] == "ready" and len(v["moments"]) == count, v["moments"]
+assert next(m for m in v["moments"] if m["id"] == noted)["note"] == "Show the team"
+
 # Seeking and the filmstrip
 code, part = call(f"/api/video/{va}/file", headers={"Range": "bytes=100-199"}, raw=True)
 assert code == 206 and len(part) == 100
@@ -154,6 +166,133 @@ fast = out / (b.name.replace("[", "_").replace("]", "_") + "_00m10s_shot.avi")
 assert fast.exists(), [p.name for p in out.iterdir()]
 export(kinds=["goal", "shot"], clips=True, reel=True, fast=True)
 assert (out / "reel_002.mp4").exists() and len(list(out.glob("*.avi"))) == 1
+
+# Original quality joins clips of one format without encoding; different formats fall back to 1080p
+def picture_width(p):
+    return int(cv2.VideoCapture(str(p)).get(cv2.CAP_PROP_FRAME_WIDTH))
+assert picture_width(out / "reel_002.mp4") == 1920 and "1080p" in gc.export["message"]
+export(video_id=va, kinds=["goal", "shot"], clips=False, reel=True, fast=True)
+assert picture_width(out / "reel_003.mp4") == picture_width(a) != 1920, gc.export["message"]
+assert az.probe(out / "reel_003.mp4")["duration"] >= 12.9
+
+# Edit: order, hidden clips and a sound that must be heard only where it was put
+tone = TMP / "tone ü.wav"
+ff("-f", "lavfi", "-i", "sine=f=3000:d=8", tone)
+assert call("/api/edit/audio", {"path": str(b)})[0] == 400
+sound = ok("/api/edit/audio", {"path": str(tone)})["id"]
+e = ok("/api/edit")
+assert len(e["clips"]) == 3 and e["audio"][0]["name"] == tone.name and "path" not in e["audio"][0]
+first, second, third = (x["id"] for x in e["clips"])
+place = {"id": sound, "at": 4, "skip": 1, "len": 3, "vol": 1, "fade": False}
+ok("/api/edit", {"order": [third, first, second], "hidden": [second], "game": 0, "audio": [place]})
+assert [x["id"] for x in ok("/api/edit")["clips"]] == [third, first, second]
+assert call("/api/edit", {"game": 7})[0] == 400
+export(edit=True)
+total = sum(x["stop"] - x["start"] for x in e["clips"] if x["id"] != second)
+made = az.probe(out / "edit_001.mp4")
+assert made["audio"] and abs(made["duration"] - total) < 0.3, (made, total)
+raw = subprocess.run([az.FFMPEG, "-loglevel", "error", "-i", str(out / "edit_001.mp4"), "-f", "f32le", "-ac", "1", "-ar", "8000", "pipe:1"],
+                     capture_output=True, check=True).stdout
+level = [float(abs(np.frombuffer(raw, np.float32)[int(8000 * x):int(8000 * (x + .5))]).max()) for x in (1, 3.2, 4.3, 6.2, 7.4)]
+assert max(level[0], level[1], level[4]) < 0.005 < 0.05 < min(level[2], level[3]), level
+assert ok(f"/api/edit/audio/{sound}/wave?t=0.5&dt=2", raw=True)[1:4] == b"PNG"
+
+# A clip's own sound can be separated: the clip goes silent and the sound stays in step until it is moved
+loud = next(x for x in e["clips"] if x["video_id"] == va)
+silent = next(x["id"] for x in e["clips"] if x["video_id"] == vb)
+assert call("/api/edit/audio", {"clip": silent})[0] == 400      # that video has no sound
+def tracks(p):
+    raw = subprocess.run([az.FFMPEG, "-loglevel", "error", "-i", str(p), "-f", "f32le", "-ac", "1", "-ar", "8000", "pipe:1"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.float32)
+ok("/api/edit", {"order": [loud["id"]], "hidden": [x["id"] for x in e["clips"] if x["id"] != loud["id"]], "game": 1, "audio": []})
+export(edit=True)
+own = ok("/api/edit/audio", {"clip": loud["id"]})["id"]
+assert call("/api/edit/audio", {"clip": loud["id"]})[0] == 400
+export(edit=True)
+joined, apart = tracks(out / "edit_002.mp4"), tracks(out / "edit_003.mp4")
+k = min(len(joined), len(apart)) - 4000
+off = np.argmax(np.correlate(joined[4000:k], apart[4400:k - 400], "valid")) - 400     # samples the two are apart
+# joining AAC parts delays the normal reel by one audio frame, 21 ms
+assert abs(off) <= 200 and np.corrcoef(joined[4000:k - 400], apart[4000 - off:k - 400 - off])[0, 1] > 0.95, off
+own_sound = next(a for a in ok("/api/edit")["audio"] if a["id"] == own)
+ok("/api/edit", {"audio": [{**own_sound, "shift": 1.5, "len": 2}]})
+export(edit=True)
+moved = tracks(out / "edit_004.mp4")
+assert abs(moved[:11000]).max() < 0.005 < abs(moved[12800:27000]).max() and abs(moved[29000:]).max() < 0.005
+ok(f"/api/moment/{loud['id']}", {"status": "new"}, "PATCH")
+ok("/api/edit", {"audio": []})
+assert ok("/api/edit")["audio"] == []
+ok(f"/api/moment/{loud['id']}", {"status": "kept"}, "PATCH")
+assert ok("/api/edit")["audio"][0]["shift"] == 1.5      # came back with its moment
+ok("/api/edit", {"audio": [], "muted": []})
+
+# Test 14: a drawing freezes the picture. The clip gets longer, its sound pauses, and both go on together
+def frames(p):
+    raw = subprocess.run([az.FFMPEG, "-loglevel", "error", "-i", str(p), "-vf", "scale=160:90", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, 90, 160, 3).astype(int)
+def newest():
+    return tracks(max(out.glob("edit_*.mp4"))), frames(max(out.glob("edit_*.mp4")))
+pic = np.zeros((1080, 1920, 4), np.uint8)
+pic[400:700, 800:1100] = (0, 0, 255, 255)       # a red box, BGRA
+drawing = {"t": loud["start"] + 2, "hold": 3, "shapes": [{"k": "arrow", "c": "red", "p": [[.1, .2], [.5, .5]]}],
+           "png": base64.b64encode(cv2.imencode(".png", pic)[1]).decode()}
+for bad in ({**drawing, "hold": 99}, {**drawing, "shapes": []}, {**drawing, "png": "AAAA"}, {**drawing, "t": None}, {"t": 1}):
+    assert call(f"/api/moment/{loud['id']}", {"draw": bad}, "PATCH")[0] == 400
+export(edit=True)
+plain, plain_pic = newest()
+ok(f"/api/moment/{loud['id']}", {"draw": drawing}, "PATCH")
+assert next(x for x in ok("/api/edit")["clips"] if x["id"] == loud["id"])["draw"]["hold"] == 3
+export(edit=True)
+drawn, drawn_pic = newest()
+assert abs(len(drawn_pic) - len(plain_pic) - 90) <= 1, (len(drawn_pic), len(plain_pic))
+red = [bool(f[45, 78, 0] > 180 and f[45, 78, 1] < 90) for f in drawn_pic]
+assert 89 <= sum(red) <= 92 and abs(red.index(True) - 60) <= 1, (sum(red), red.index(True))
+assert abs(drawn_pic[65] - drawn_pic[145]).mean() < 3 and abs(drawn_pic[160] - plain_pic[70]).mean() < 3
+assert abs(drawn[17500:38500]).max() < 0.005                                  # quiet while it stands still
+assert np.corrcoef(drawn[41000:56000], plain[17000:32000])[0, 1] > 0.95         # and in step after it
+own = ok("/api/edit/audio", {"clip": loud["id"]})["id"]
+export(edit=True)
+apart = newest()[0]
+k = min(len(apart), len(drawn)) - 4000
+off = np.argmax(np.correlate(drawn[4000:k], apart[4400:k - 400], "valid")) - 400
+assert abs(off) <= 200 and np.corrcoef(drawn[4000:k - 400], apart[4000 - off:k - 400 - off])[0, 1] > 0.95, off
+assert ok(f"/api/edit/audio/{own}/wave?t={loud['start'] + 1}&dt=6", raw=True)[1:4] == b"PNG"
+ok(f"/api/moment/{loud['id']}", {"draw": None}, "PATCH")                       # the separated sound follows
+own_sound = next(x for x in ok("/api/edit")["audio"] if x["id"] == own)
+assert abs(own_sound["len"] - (loud["stop"] - loud["start"])) < 0.001
+ok("/api/edit", {"audio": [], "muted": []})
+
+# Test 15: the time stamp shows only when asked for
+export(edit=True, stamp=True)
+change = abs(newest()[1][10] - plain_pic[10]).mean(axis=2)
+assert change[81:87, 4:14].mean() > 20 > 3 > change[:70].mean(), change[81:87, 4:14].mean()
+
+# Test 16: the report lists what was kept, and suggestions with a note
+rep = ok("/api/report")
+assert noted in [m["id"] for m in rep] and loud["id"] in [m["id"] for m in rep]
+assert all(m["status"] == "kept" or m["note"] for m in rep)
+
+# A new moment never inherits the silence of a deleted one
+gone = ok(f"/api/video/{va}/moment", {"t": 60, "kind": "shot"})["id"]
+ok("/api/edit/audio", {"clip": gone})
+ok(f"/api/moment/{gone}", method="DELETE")
+fresh = ok(f"/api/video/{va}/moment", {"t": 60, "kind": "shot"})["id"]
+assert not next(x for x in ok("/api/edit")["clips"] if x["id"] == fresh)["muted"]
+ok(f"/api/moment/{fresh}", method="DELETE")
+
+# Notes stay with their moment
+ok(f"/api/moment/{loud['id']}", {"note": " Watch the run by No. 7 \u8db3 "}, "PATCH")
+ok(f"/api/moment/{loud['id']}", {"status": "kept"}, "PATCH")
+assert next(x for x in ok("/api/edit")["clips"] if x["id"] == loud["id"])["note"] == "Watch the run by No. 7 \u8db3"
+assert call(f"/api/moment/{loud['id']}", {"note": "x" * 501}, "PATCH")[0] == 400
+
+sound = ok("/api/edit/audio", {"path": str(tone)})["id"]
+tone.unlink()
+assert ok("/api/edit")["audio"][0]["missing"]
+ok("/api/edit", {"audio": []})
+assert ok("/api/edit")["audio"] == []
 
 # Exporting one of two same-named videos alone must leave the other one's clip as it was
 other = next(p for p in out.iterdir() if ".mp4_00m10s_shot" in p.name)
@@ -216,6 +355,24 @@ assert oc.execute("SELECT id,start,stop,kind FROM moment ORDER BY id").fetchall(
 assert oc.execute("SELECT error FROM video WHERE id=2").fetchone()[0] == "The sound looks like music, so goals cannot be heard."
 assert oc.execute("SELECT COUNT(*) FROM setting WHERE k='pad'").fetchone()[0] == 0
 oc.close()
+
+# Exit ends the program with code 0, so start.bat closes its window
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+p = subprocess.Popen([sys.executable, "-c", f"import app,uvicorn;app.PORT={port};uvicorn.run(app.app,port={port},log_level='error')"],
+                     cwd=HERE.parent, env={**os.environ, "VICUTERA_DATA": str(old)})
+BASE = f"http://127.0.0.1:{port}"
+def up():
+    try:
+        return call("/api/folders")[0] == 200
+    except OSError:
+        return False
+wait("second app", up, 30)
+assert ok("/api/folders") == [{"folder": "f", "videos": 2, "fresh": 1, "kept": 1}]
+assert call("/api/quit", {}, headers={})[0] == 403 and p.poll() is None     # another site cannot close it
+ok("/api/quit", {})
+assert p.wait(10) == 0
 
 srv.should_exit = True
 print("PASS")

@@ -17,4 +17,4 @@ if not exist .venv\ready.txt (
   echo ok> .venv\ready.txt
 )
 .venv\Scripts\python.exe app.py %*
-pause
+if errorlevel 1 pause

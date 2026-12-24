@@ -21,7 +21,8 @@ You have many match videos of about 10 minutes each. Vicutera finds likely key m
 5. Review: `Y` keeps, `N` rejects, `G` `S` `V` `M` keep it as goal, shot, save or moment.
 6. Tag anything the app missed with the same keys.
 7. Set a clip's length on its row in Moments, or trim it: zoom the timeline with the mouse wheel, then drag its coloured ends.
-8. Export separate clips, one joined reel, or both, into a `highlights` folder beside the videos.
+8. Optional: write a note on a moment (`T`), or draw on a frozen picture of it (`D`). In **Edit**, reorder, hide or trim the kept clips, add music or other sounds, and separate a clip's own sound to edit it alone.
+9. Export separate clips, one joined reel, the edited reel, or all of them, into a `highlights` folder beside the videos.
 
 ## 3. Architecture
 
@@ -45,8 +46,9 @@ FFmpeg decode -> sound + motion -> candidates -> YOLOX check -> score
 | `app.py` | API, job queue, storage, export |
 | `analyze.py` | Detection only; no web or database code |
 | `static/index.html` | The page: markup, style and script |
-| `static/fonts/`, `static/icons/` | Sofia Sans and Sofia Sans Semi Condensed (OFL), and the four type icons |
+| `static/fonts/`, `static/icons/` | Sofia Sans and Sofia Sans Semi Condensed (OFL), the four type icons, and the icons of Cut, Edit and sound |
 | `static/logo.svg` | The logo, used by the app and the README |
+| `README.md`, `docs/GUIDE.md` | Feature page, and the full manual with technical reference |
 | `models/yolox_s.onnx` | Object detector |
 | `tests/` | Sample match with known events, and its test |
 | `data/` | Database and playback previews, created at run time |
@@ -112,6 +114,34 @@ Most of the other suggestions are replays. Goal boxes have not been checked on r
 
 Measured in Chrome on 24 December 2026, 1080p at 60 fps: about 10 pictures per second with a keyframe every 2.5 s (GAME 8), and 19 to 27 with a keyframe every second (MATCH 5).
 
+## Edit tab
+
+- Same grid as Cut: sounds on the left, preview in the middle, the reel on the right, its timeline along the bottom. It holds every kept moment of the folder. Trimming a clip here changes the moment, so Cut shows the same edges. Everything else about a moment is changed in Cut.
+- Depth has one meaning: what can be pressed is raised, what holds a choice or a time is sunk, and each panel is a card on a darker base. Added sounds are grey, since each type owns a colour; a separated sound has the colour of its clip.
+- The preview plays the source videos directly. Two players take turns: one shows the clip, the other waits at the start of the next. Sounds follow the picture and pause while it loads. Small drift is corrected with a playback rate of up to 4% more or less, and a sound that is 0.25 s off jumps. Only sounds near the playhead have a player. The export is exact. Measured: 30.3 s for a 30 s reel of 6 clips from 4 videos.
+- A sound plays for `min(len, dur - skip, reel length - at)` seconds. `spot` in `static/index.html` and `placed_sounds` in `app.py` must keep the same rule, and the same 2 second fade.
+- A separated sound is `{id, clip, shift, skip, len, vol, fade}`, and its moment is listed in `muted`. It starts at `clip's place in the reel + skip - clip.start + shift`, so with `shift` 0 it is in step with the picture after any trim or reorder. When its moment is no longer kept, the entry is stored but not played, and returns with the moment.
+- The timeline zooms like the one in Cut, from the whole reel to 0.5 seconds. Start and End take milliseconds. While the left end of a clip is dragged, the view moves with it, so the end stays under the cursor.
+- One thing is selected at a time: a clip or a sound. Sounds that do not overlap share a row.
+- Every change saves only the part it touched.
+
+## Notes
+
+Each moment has one note of up to 500 characters, edited under the Moments list in Cut and shown in both lists. It saves 0.6 s after typing stops and when the field is left. A suggestion with a note is not replaced when detection runs again. Letter shortcuts do nothing while typing.
+
+## Drawings
+
+- One per moment: a second in the video, 1 to 10 seconds to hold, and arrows, circles and free lines as fractions of the picture. While drawing, everything else on the page is locked, so nothing can move the picture.
+- It counts only while its second lies inside the clip. The clip is then longer by the hold time, in Cut, in the reel and in every export.
+- Two clocks: time in the recording, and time including the freeze. `held` and `unheld` translate, with the same rule in `static/index.html` and `app.py`. A separated sound is stored on the second clock and moves along when the drawing changes (`retime_sounds`).
+- The clip's sound is silent during the freeze. Added sounds play on.
+- The page paints the PNG that the export lays over the video, so the preview and the file look the same.
+- In an original-quality export, a clip with a drawing is still encoded in 1080p.
+
+## Report tab
+
+Kept moments of the folder, and suggestions with a note or a drawing. Counts per match hold kept moments only. Search needs every typed word to be in the note, file name, type or time. The print version is the same page with print styles: dark on white, no controls. Notes are never put on a video; the only text an export can add is the time in the recording, off by default.
+
 ## Clip length
 
 The first of these that is set: edges trimmed by hand, the moment's own length, the auto length of its type.
@@ -131,8 +161,8 @@ Changing an auto length moves every clip of that type at once, in every match, k
 | Table | Fields |
 |---|---|
 | `video` | id, path (unique), folder, name, status, error, duration, curve, zones, reviewed |
-| `moment` | id, video_id, t, start, stop, len, kind, source, status, score, feats |
-| `setting` | k, v (open folder, `lengths`, goal boxes per folder) |
+| `moment` | id, video_id, t, start, stop, len, kind, source, status, score, feats, note, draw, png |
+| `setting` | k, v (open folder, `lengths`, goal boxes per folder, `edit:<folder>`) |
 
 - `video.status`: new, queued, working, ready, failed
 - `moment.kind`: goal, shot, save, moment
@@ -141,9 +171,9 @@ Changing an auto length moves every clip of that type at once, in every match, k
 - `moment.status`: new, kept, rejected
 - Goal boxes are fractions of the frame (x, y, w, h from 0 to 1), so they do not depend on resolution.
 
-Running detection again replaces unreviewed suggestions only. Your decisions and tags stay.
+Running detection again replaces unreviewed suggestions without a note or drawing only. Your decisions, tags and notes stay.
 
-An older database is upgraded at first start: the `len` column is added, `skill` moments become `moment`, and clips that were never trimmed take the new auto lengths.
+An older database is upgraded at first start: the `len`, `note`, `draw` and `png` columns are added, `skill` moments become `moment`, and clips that were never trimmed take the new auto lengths.
 
 ## 7. API
 
@@ -151,25 +181,33 @@ An older database is upgraded at first start: the `len` column is added, `skill`
 |---|---|
 | `GET /api/state` | Videos, progress, export status, `lengths` |
 | `POST /api/browse` | Open the Windows folder picker |
+| `GET /api/folders` | Folders opened so far, with counts |
 | `POST /api/folder` | Load a folder |
-| `GET /api/video/{id}` | Moments (with `len`; `start` and `stop` null unless trimmed by hand), score curve, goal boxes |
+| `POST /api/quit` | Stop the program with exit code 0, so `start.bat` closes its window |
+| `GET /api/video/{id}` | Moments (with `len`, `note` and `draw`; `start` and `stop` null unless trimmed by hand), score curve, goal boxes |
 | `GET /api/video/{id}/file` | Stream the video with byte ranges |
-| `GET /api/video/{id}/thumb?t=seconds` | One small JPEG frame at `t` seconds |
+| `GET /api/video/{id}/thumb?t=seconds` | One small JPEG frame at `t` seconds; `big=1` for a larger one |
+| `GET /api/report` | Kept moments of the folder, and suggestions with a note or a drawing |
 | `GET /api/video/{id}/wave` | The soundtrack as one PNG, scaled to its loudest point; 404 when silent |
 | `POST /api/video/{id}/preview` | Make a playable copy when the browser cannot play the original |
 | `POST /api/video/{id}/zones` | Save goal boxes; scope is `video` or `folder` |
 | `POST /api/analyze` | Queue videos by id |
 | `POST /api/video/{id}/moment` | Add a manual tag |
-| `PATCH /api/moment/{id}` | Change `kind`, `status`, `len` (number, or null to reset), or `start` and `stop` together |
+| `PATCH /api/moment/{id}` | Change `kind`, `status`, `note`, `draw` (null removes it), `len` (number, or null to reset), or `start` and `stop` together |
 | `DELETE /api/moment/{id}` | Remove a manual tag |
 | `POST /api/lengths` | Auto lengths `{goal, shot, save, moment}` |
+| `GET /api/edit` | The edited reel: clips in order, match volume, sounds with `missing` |
+| `POST /api/edit` | Save any of `order`, `hidden`, `muted`, `game`, `audio`. A sound left out of `audio` is removed; paths are ignored |
+| `POST /api/edit/audio` | Add a sound through the Windows file dialog, or from `path`; `clip` separates the sound of that moment |
+| `GET /api/edit/audio/{id}/file`, `.../wave` | Stream a sound, or its waveform as one PNG; `t` and `dt` pick a part of it |
 | `GET /static/...` | Fonts, icons and logo |
-| `POST /api/export` | Start an export; `fast` is `true` for original quality (stream copy) or `false` for 1080p MP4 |
+| `POST /api/export` | Start an export; `fast` is `true` for original quality (stream copy) or `false` for 1080p MP4. `edit: true` exports the edited reel; `stamp: true` shows the time in the recording and needs 1080p |
 
 ## 8. Export
 
-- Separate clips have two modes. **1080p MP4, cut at the exact time** (default) re-encodes to H.264 and AAC at 1080p, 30 fps, CRF 20. Cuts are frame-accurate and clips from different cameras can be joined. **Original quality, much faster** stream-copies: no quality loss, the source's format and file extension are kept, and it can start a few seconds early because it begins at the keyframe before the start.
-- The joined reel is always re-encoded.
+- Two quality modes cover separate clips and the joined reel. **1080p MP4, cut at the exact time** (default) re-encodes to H.264 and AAC at 1080p, 30 fps, CRF 20. Cuts are frame-accurate and clips from different cameras can be joined. **Original, much faster** stream-copies: no quality loss, the source's format and file extension are kept, and it can start a few seconds early because it begins at the keyframe before the start.
+- An original-quality reel is joined by stream copy only when every part has the same `join_key` (stream parameters and decoder setup). Otherwise it is re-encoded and the message says so.
+- The edited reel (`edit_NNN.mp4`) always uses exact cuts, then mixes the sounds and copies the picture.
 - In re-encoded output, other aspect ratios are padded, not stretched. Silent videos get a silent audio track.
 - Each clip is cut to the start and end shown on the timeline (see Clip length).
 - Source videos are never modified. Reels are numbered, not overwritten. A clip with the same video, time and type is replaced. If two clips in one export would get the same name, the second gets `" (2)"`.
@@ -179,7 +217,7 @@ An older database is upgraded at first start: the `len` column is added, `skill`
 - The server binds to `127.0.0.1` only.
 - The `Host` header must be `localhost` or `127.0.0.1`, which blocks DNS rebinding.
 - Requests from another site's `Origin`, or labelled as cross-site by `Sec-Fetch-Site`, are refused. This also covers images and video embedded by other sites. Every write needs an `X-Vicutera` header.
-- The browser asks for videos by id, never by file path.
+- The browser asks for videos and added sounds by id, never by file path.
 - There is no telemetry and no outbound request after installation.
 
 Any later phase must keep all five.
@@ -204,8 +242,15 @@ Any later phase must keep all five.
 7. With the internet disconnected after installation, everything still works, with fonts and icons shown.
 8. Each clip follows the Clip length rules, and the exported start and end match the timeline.
 9. An older database opens with its tags and decisions kept, and `skill` moments shown as Moment.
+10. A folder is a project: opening another one and coming back keeps every tag. **Exit** stops the program; a request without the `X-Vicutera` header cannot.
+11. An edited reel follows its order, leaves out hidden clips, lasts as long as its clips together, and has each sound only where it was placed. A separated sound that was not moved matches the picture as it did before.
+12. An original-quality reel of one format is not re-encoded; one of mixed formats falls back to 1080p.
+13. A note is kept with its moment, also when detection runs again.
+14. A drawing makes its clip longer by the hold time, shows only during it, and picture and sound are in step after it, also with a separated sound.
+15. The time stamp shows only when asked for.
+16. The report lists every kept moment, and suggestions with a note.
 
-Tests 2 to 6 are automated in `tests\test_app.py`, which starts the real server in a temporary folder. `VICUTERA_DATA` moves the data folder there. Run it with `.venv\Scripts\python.exe tests\test_app.py`.
+Tests 2 to 6 and 8 to 16 are automated in `tests\test_app.py`, which starts the real server in a temporary folder. `VICUTERA_DATA` moves the data folder there. Run it with `.venv\Scripts\python.exe tests\test_app.py`.
 
 ## 12. Risks
 

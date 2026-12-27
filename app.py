@@ -14,7 +14,9 @@ import tempfile
 import threading
 import traceback
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from html import escape
 from pathlib import Path
 
 import cv2
@@ -37,14 +39,23 @@ EXT = {".mp4", ".mov", ".mkv", ".avi", ".m4v", ".mts", ".m2ts", ".ts", ".webm", 
 SOUNDS = {".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac"}      # what browsers can play
 KINDS = {"goal", "shot", "save", "moment"}
 DEFAULT_LENGTHS = {"goal": 5, "shot": 8, "save": 3, "moment": 4}   # seconds
-SHAPES, INKS = {"arrow", "circle", "pen"}, {"white", "yellow", "red"}      # what can be drawn on a frozen picture
+SHAPES, INKS = {"arrow", "circle", "pen", "player"}, {"white", "yellow", "red", "cyan"}      # what can be drawn on a frozen picture
+SLOW = 0.5                                                        # speed of a slow replay
 FADE = 2                                                          # seconds a sound takes to fade out
+DIP = 0.25                                                        # seconds to fade to black, and again to come back
+SAY = 3                                                           # seconds the text of a clip is shown
+# Music under a cheer. Measured on 8 matches at LOUD: play is near -25 dB, goals peak at -14 to -17, so the limit of -24 dB leaves
+# play alone. FFmpeg reaches its target in a quarter of these times: 0.1 s down, 0.9 s back. Same rule as `duck` in static/index.html.
+DUCK = {"threshold": 0.063, "ratio": 20, "attack": 400, "release": 3600, "knee": 1}
+LOUD = -20                                                        # LUFS of a whole match; its cheers are then near -14
 BEFORE = 0.6                                                      # 60% of a clip is before the tag
 LEN_ERR = "A clip must be between half a second and 20 seconds long"
 TRIM_ERR = "A clip must be at least half a second long"
-jobs, export = queue.Queue(), {"state": "idle", "done": 0, "total": 0, "message": "", "folder": ""}
+GONE = "File not found. Put it back in the folder to use its moments."
+jobs, export = queue.Queue(), {"state": "idle", "done": 0, "total": 0, "message": "", "folder": "", "stop": False}
 progress = {}
-export_lock, preview_lock = threading.Lock(), threading.Lock()
+export_lock, preview_lock, sound_lock, follow_lock = (threading.Lock() for _ in range(4))
+following = [None]           # how far the search for marked players is, 0 to 1
 
 
 @contextmanager
@@ -60,9 +71,21 @@ def db():
 
 
 def reset_interrupted():
-    """Detection cut short by closing Vicutera goes back to "Not checked yet"."""
+    """Detection cut short by closing Vicutera goes back to "Not checked yet". A cut short export leaves its temp folder."""
     with db() as c:
         c.execute("UPDATE video SET status='new' WHERE status IN ('queued','working')")
+    for d in Path(tempfile.gettempdir()).glob("vicutera-export-*"):
+        shutil.rmtree(d, ignore_errors=True)
+    with db() as c:
+        ids = {str(r["id"]) for r in c.execute("SELECT id FROM moment WHERE draw LIKE '%player%'")}
+    for f in DATA.glob("moving-*"):         # painted for a moment or a drawing that is gone
+        if f.name.split("-")[1].split(".")[0] not in ids:
+            f.unlink(missing_ok=True)
+
+
+def moving(d):
+    """Seconds that the marks of a drawing move along with their players, after the freeze."""
+    return max(len(s.get("path", [0])) - 1 for s in d["shapes"]) / az.TRACK if d else 0
 
 
 def drop_preview(vid):
@@ -111,12 +134,23 @@ with db() as c:
         c.execute("ALTER TABLE moment ADD COLUMN png BLOB")                        # the same drawing as the page painted it
 
 
+with db() as c:
+    if "loud" not in [r["name"] for r in c.execute("PRAGMA table_info(video)")]:
+        c.execute("ALTER TABLE video ADD COLUMN loud REAL")     # LUFS, measured when first needed
+    if "size" not in [r["name"] for r in c.execute("PRAGMA table_info(video)")]:
+        c.execute("ALTER TABLE video ADD COLUMN size INTEGER")  # bytes: tells a renamed or replaced file from a new one
+        for v in c.execute("SELECT id,path FROM video").fetchall():
+            if Path(v["path"]).is_file():
+                c.execute("UPDATE video SET size=? WHERE id=?", (Path(v["path"]).stat().st_size, v["id"]))
+
+
 def zones_for(c, v):
     return json.loads(v["zones"]) if v["zones"] else get_setting(c, "zones:" + v["folder"], [])
 
 
-def lengths(c):
-    return {**DEFAULT_LENGTHS, **get_setting(c, "lengths", {})}
+def lengths(c, folder):
+    """Auto lengths of one project. "lengths" is the value all folders shared before; it is only the starting point."""
+    return {**DEFAULT_LENGTHS, **get_setting(c, "lengths", {}), **get_setting(c, "lengths:" + folder, {})}
 
 
 def clip_span(m, lengths, duration):
@@ -162,7 +196,8 @@ def new_moment_id(c):
     used = [c.execute("SELECT MAX(id) FROM moment").fetchone()[0] or 0]
     for r in c.execute("SELECT v FROM setting WHERE k LIKE 'edit:%'"):
         e = json.loads(r["v"])
-        used += e.get("order", []) + e.get("hidden", []) + e.get("muted", []) + [a["clip"] for a in e.get("audio", []) if "clip" in a]
+        used += e.get("order", []) + e.get("hidden", []) + e.get("muted", []) + e.get("slow", []) + [int(i) for i in e.get("text", {})]
+        used += [a["clip"] for a in e.get("audio", []) + e.get("gone", []) if "clip" in a]
     return max(used) + 1
 
 
@@ -179,7 +214,7 @@ def worker():
                 v = c.execute("SELECT * FROM video WHERE id=?", (vid,)).fetchone()
                 if not v or v["status"] != "queued":
                     continue
-                c.execute("UPDATE video SET status='working',error='' WHERE id=?", (vid,))
+                c.execute("UPDATE video SET status='working',error='',loud=NULL WHERE id=?", (vid,))
                 zones, weights = zones_for(c, v), learned(c)
             res = az.analyze(v["path"], zones, weights, lambda s, f: progress.__setitem__(vid, [s, round(f, 2)]))
             with db() as c:
@@ -215,7 +250,7 @@ async def same_origin(req: Request, call_next):
     if req.url.path.startswith("/api/") and req.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
         return JSONResponse({"detail": "Blocked: request came from another site"}, 403)
     if req.method != "GET" and req.headers.get("x-vicutera") != "1":
-        return JSONResponse({"detail": "This page and the running app are different versions. Close the black window, run start.bat, then reload this page."}, 403)
+        return JSONResponse({"detail": "This page and the running app are different versions. Close Vicutera, start it again, then reload this page."}, 403)
     return await call_next(req)
 
 
@@ -232,9 +267,10 @@ def state():
             SUM(m.status='new') fresh, SUM(m.status='kept') kept
             FROM video v LEFT JOIN moment m ON m.video_id=v.id WHERE v.folder=? GROUP BY v.id ORDER BY v.name""",
                          (folder,)).fetchall()
-        n = c.execute("SELECT COUNT(*) FROM moment WHERE source='auto' AND status IN('kept','rejected')").fetchone()[0]
+        yes, no = c.execute("SELECT COUNT(CASE status WHEN 'kept' THEN 1 END),COUNT(CASE status WHEN 'rejected' THEN 1 END)"
+                            " FROM moment WHERE source='auto'").fetchone()
         return {"folder": folder, "videos": [{**dict(r), "progress": progress.get(r["id"])} for r in rows],
-                "lengths": lengths(c), "export": export, "answers": n, "learning": learned(c) is not None}
+                "lengths": lengths(c, folder), "export": export, "following": following[0], "answers": yes + no, "learning": min(yes, no) >= az.ENOUGH}
 
 
 def ask_windows(call):
@@ -265,6 +301,27 @@ def folders():
             FROM video v LEFT JOIN moment m ON m.video_id=v.id GROUP BY v.folder ORDER BY MAX(v.id) DESC""")]
 
 
+def move_project(c, new, sizes):
+    """A folder never opened before may be a project under a new name or place: its old folder is gone, and at least half of
+    its videos are here. Then the whole project moves along."""
+    if c.execute("SELECT 1 FROM video WHERE folder=?", (new,)).fetchone():
+        return
+    for r in c.execute("SELECT folder,json_group_array(size) sizes FROM video GROUP BY folder ORDER BY MAX(id) DESC").fetchall():
+        old, had = r["folder"], json.loads(r["sizes"])
+        if Path(old).exists() or 2 * sum(x in sizes for x in had) < len(had):
+            continue
+        c.execute("UPDATE video SET folder=:new, path=:new||substr(path,length(:old)+1) WHERE folder=:old", {"new": new, "old": old})
+        for k in ("zones:", "lengths:", "edit:"):
+            v = get_setting(c, k + old)
+            if v is not None:
+                for a in (v["audio"] + v.get("gone", []) if k == "edit:" else []):      # music kept beside the videos
+                    if a.get("path", "").startswith(old + os.sep):
+                        a["path"] = new + a["path"][len(old):]
+                set_setting(c, k + new, v)
+                c.execute("DELETE FROM setting WHERE k=?", (k + old,))
+        return
+
+
 @app.post("/api/folder")
 def set_folder(b: dict = Body(...)):
     raw = str(b.get("folder", "")).strip().strip('"')
@@ -277,14 +334,34 @@ def set_folder(b: dict = Body(...)):
         raise HTTPException(400, "No video files in that folder. Pick the folder that holds the videos directly.")
     with db() as c:
         set_setting(c, "folder", str(p))
-        for f in files:
-            cur = c.execute("INSERT OR IGNORE INTO video(path,folder,name) VALUES(?,?,?)", (str(f), str(p), f.name))
-            if cur.rowcount:
-                drop_preview(cur.lastrowid)
-        for v in c.execute("SELECT id,path FROM video WHERE folder=?", (str(p),)).fetchall():
-            if not Path(v["path"]).exists():
-                c.execute("DELETE FROM video WHERE id=?", (v["id"],))
+        sizes = {str(f): f.stat().st_size for f in files}
+        move_project(c, str(p), set(sizes.values()))
+        rows = c.execute("SELECT * FROM video WHERE folder=?", (str(p),)).fetchall()
+        mine = {v["path"]: v["id"] for v in rows if v["path"] in sizes and v["size"] in (None, sizes[v["path"]])}
+        away = {v["size"]: v["id"] for v in rows if v["path"] not in mine}
+        for path, size in sizes.items():        # the same size under another name: renamed, so its moments go along
+            if path not in mine and size in away:
+                mine[path] = away.pop(size)
+        for v in rows:
+            if v["path"] in sizes and v["path"] not in mine:    # another file under the old name: what was measured is no longer true
+                c.execute("UPDATE video SET status='new',error='',duration=0,curve='[]',loud=NULL WHERE id=?", (v["id"],))
                 drop_preview(v["id"])
+                mine[v["path"]] = v["id"]
+            c.execute("UPDATE video SET path=path||'?' WHERE id=?", (v["id"],))     # paths are unique, and two files can swap names
+        for path, size in sizes.items():
+            if path in mine:
+                c.execute("UPDATE video SET path=?,name=?,size=? WHERE id=?", (path, Path(path).name, size, mine[path]))
+                c.execute("UPDATE video SET error='',status=CASE curve WHEN '[]' THEN 'new' ELSE 'ready' END WHERE id=? AND error=?", (mine[path], GONE))
+            else:
+                drop_preview(c.execute("INSERT INTO video(path,folder,name,size) VALUES(?,?,?,?)", (path, str(p), Path(path).name, size)).lastrowid)
+        for v in rows:
+            # Work on a video is never deleted. It waits until the file is back.
+            if v["id"] not in mine.values():
+                c.execute("UPDATE video SET path=?,status='failed',error=? WHERE id=?",
+                          (v["path"] + "?" * (v["path"] in sizes), GONE, v["id"]))      # "?" when another video has that name now
+                if c.execute("DELETE FROM video WHERE id=? AND NOT EXISTS(SELECT 1 FROM moment WHERE video_id=video.id"
+                             " AND (status<>'new' OR note<>'' OR draw<>''))", (v["id"],)).rowcount:
+                    drop_preview(v["id"])
     return {"count": len(files)}
 
 
@@ -406,6 +483,15 @@ def add_moment(vid: int, b: dict = Body(...)):
         return {"id": cur.lastrowid}
 
 
+def read_png(text, w, h):
+    """A picture painted by the page. Raises ValueError when it is not a PNG of exactly this size."""
+    png = base64.b64decode(text, validate=True)
+    if (png[:8] != b"\x89PNG\r\n\x1a\n" or png[16:24] != w.to_bytes(4, "big") + h.to_bytes(4, "big")
+            or cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_UNCHANGED) is None):
+        raise ValueError
+    return png
+
+
 def read_drawing(d):
     """Checks a drawing from the page. Returns it as text for the database, and its picture."""
     if d is None:
@@ -413,16 +499,18 @@ def read_drawing(d):
     try:
         shapes = [{"k": s["k"], "c": s["c"], "p": [[round(min(1.0, max(0.0, float(v))), 4) for v in (x, y)] for x, y in s["p"]]}
                   for s in d["shapes"]]
-        png = base64.b64decode(d["png"], validate=True)
-        good = (num(d["t"]) is not None and d["t"] >= 0 and d["hold"] in range(1, 11)
-                and 1 <= len(shapes) <= 100 and all(s["k"] in SHAPES and s["c"] in INKS and 2 <= len(s["p"]) <= 5000 for s in shapes)
-                and png[:8] == b"\x89PNG\r\n\x1a\n" and png[16:24] == (1920).to_bytes(4, "big") + (1080).to_bytes(4, "big")
-                and cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_UNCHANGED) is not None)
+        for s, new in zip(d["shapes"], shapes):
+            if s["k"] == "player":
+                new["name"] = str(s.get("name", "")).strip()[:24]
+                new["path"] = [[round(min(2.0, max(-1.0, float(v))), 5) for v in (x, y, h)] for x, y, h in s["path"]]
+        png = read_png(d["png"], 1920, 1080)
+        good = (num(d["t"]) is not None and d["t"] >= 0 and d["hold"] in range(0 if all(s["k"] == "player" for s in shapes) else 1, 11)
+                and 1 <= len(shapes) <= 100 and all(s["k"] in SHAPES and s["c"] in INKS and (1 <= len(s["path"]) <= 10 * az.TRACK + 1 if s["k"] == "player" else 2 <= len(s["p"]) <= 5000) for s in shapes))
     except (KeyError, TypeError, ValueError, cv2.error):
         good = False
     if not good:
         raise HTTPException(400, "This drawing could not be read")
-    return json.dumps({"t": num(d["t"]), "hold": int(d["hold"]), "shapes": shapes}), png
+    return json.dumps({"t": num(d["t"]), "hold": int(d["hold"]), "link": bool(d.get("link")), "shapes": shapes}), png
 
 
 def retime_sounds(c, m, new):
@@ -430,12 +518,12 @@ def retime_sounds(c, m, new):
     old, new = json.loads(m["draw"] or "null"), json.loads(new or "null")
     folder = c.execute("SELECT folder FROM video WHERE id=?", (m["video_id"],)).fetchone()["folder"]
     edit = get_edit(c, folder)
-    for a in edit["audio"]:
+    for a in edit["audio"] + edit["gone"]:
         if a.get("clip") == m["id"]:
             end = a["len"] and held(new, unheld(old, a["skip"] + a["len"]))
             a["skip"] = held(new, unheld(old, a["skip"]))
             a["len"] = end and end - a["skip"]
-    if edit["audio"]:
+    if edit["audio"] or edit["gone"]:
         set_setting(c, "edit:" + folder, edit)
 
 
@@ -473,6 +561,46 @@ def edit_moment(mid: int, b: dict = Body(...)):
     return {"ok": True}
 
 
+@app.post("/api/video/{vid}/follow")
+def follow_players(vid: int, b: dict = Body(...)):
+    """Where the players at `points` are from second `t` on, for `seconds`. 0 seconds only finds who stands there."""
+    try:
+        t, n, points = num(b["t"]), num(b["seconds"]), [(float(x), float(y)) for x, y in b["points"]]
+        good = t is not None and t >= 0 and n is not None and 0 <= n <= 10 and 1 <= len(points) <= 6 and all(0 <= v <= 1 for p in points for v in p)
+    except (KeyError, TypeError, ValueError):
+        good = False
+    if not good:
+        raise HTTPException(400, "These players could not be read")
+    with db() as c:
+        path = video_or_404(c, vid)["path"]
+    if not Path(path).exists():
+        raise HTTPException(404, GONE)
+    with follow_lock:
+        try:
+            following[0] = 0
+            return {"paths": az.follow(path, t, n, points, lambda f: following.__setitem__(0, round(f, 2)))}
+        finally:
+            following[0] = None
+
+
+@app.post("/api/moment/{mid}/moving")
+def save_moving(mid: int, b: bytes = Body(..., media_type="application/octet-stream")):
+    """The marks that move with the players, painted by the page: one 1920x1080 PNG per frame, 30 a second, one after another."""
+    if b[:8] != b"\x89PNG\r\n\x1a\n" or b[16:24] != (1920).to_bytes(4, "big") + (1080).to_bytes(4, "big") or len(b) > 200_000_000:
+        raise HTTPException(400, "This drawing could not be read")
+    with db() as c:
+        if not c.execute("SELECT 1 FROM moment WHERE id=?", (mid,)).fetchone():
+            raise HTTPException(404, "That moment was removed")
+    out, tmp = DATA / f"moving-{mid}.mkv", DATA / f"moving-{mid}.part.mkv"
+    r = subprocess.run([az.FFMPEG, "-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "png", "-framerate", "30", "-i", "-", "-c", "copy", str(tmp)],
+                       input=b, capture_output=True)
+    if r.returncode:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(500, "The drawing could not be saved")
+    tmp.replace(out)
+    return {"ok": True}
+
+
 @app.delete("/api/moment/{mid}")
 def delete_moment(mid: int):
     with db() as c:
@@ -487,9 +615,33 @@ def save_lengths(b: dict = Body(...)):
     if any(num(v) is None for v in b.values()):
         raise HTTPException(400, "A length must be a number")
     with db() as c:
-        merged = {**lengths(c), **{k: round(min(20, max(1, num(v)))) for k, v in b.items()}}
-        set_setting(c, "lengths", merged)
+        folder = get_setting(c, "folder", "")
+        merged = {**lengths(c, folder), **{k: round(min(20, max(1, num(v)))) for k, v in b.items()}}
+        set_setting(c, "lengths:" + folder, merged)
     return merged
+
+
+def loudness(path):
+    """Loudness of a whole video in LUFS (EBU R128). None when it has no sound or cannot be read."""
+    r = subprocess.run([az.FFMPEG, "-hide_banner", "-nostdin", "-vn", "-i", path, "-map", "0:a:0", "-af", "ebur128=framelog=quiet",
+                        "-f", "null", "-"], capture_output=True)
+    found = re.findall(rb"I:\s+(-?[\d.]+) LUFS", r.stderr)
+    return float(found[-1]) if found else None
+
+
+def level(rows):
+    """Sets `gain` on every clip, so no match is louder than another. One value per match keeps a cheer louder than a pass."""
+    with db() as c:
+        loud = {r["id"]: r["loud"] for r in c.execute("SELECT id,loud FROM video")}
+    new = {r["video_id"]: r["path"] for r in rows if loud.get(r["video_id"]) is None}
+    if new:
+        with ThreadPoolExecutor(4) as pool:
+            loud.update(zip(new, pool.map(loudness, new.values())))
+        with db() as c:
+            c.executemany("UPDATE video SET loud=? WHERE id=?", [(loud[i], i) for i in new])
+    for r in rows:
+        x = loud[r["video_id"]]
+        r["gain"] = 1 if x is None or x < -60 else round(10 ** (min(20, LOUD - x) / 20), 3)     # below -60 is silence
 
 
 def pause_sound(d, start, n, k=""):
@@ -505,34 +657,58 @@ def pause_sound(d, start, n, k=""):
             f"adelay={h * 1000:.0f}:all=1[q{k}];[p{k}][q{k}]concat=n=2:v=0:a=1")
 
 
-def cut(r, out, has_audio, stamp=False):
+def cut(r, out, has_audio, stamp=False, tall=False):
     # Re-encoded, so cuts are frame-accurate and clips from different videos can be joined.
-    start, stop, d = r["start"], r["stop"], freeze(r)
+    start, stop, d, speed = r["start"], r["stop"], freeze(r), r.get("speed", 1)
     a = [az.FFMPEG, "-y", "-loglevel", "error", "-nostdin", "-ss", f"{start:.3f}", "-t", f"{stop - start:.3f}", "-i", r["path"]]
     if not has_audio:
         a += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-    v = ("[0:v:0]scale=trunc(iw*sar/2)*2:ih,setsar=1,"     # non-square pixels, common on older camcorders
+    v = (f"[0:v:0]setpts=PTS/{speed},scale=trunc(iw*sar/2)*2:ih,setsar=1,"     # non-square pixels, common on older camcorders
          "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,"
          "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30")
     if stamp:       # before the freeze, so the time stands still with the picture
-        v += (f",drawtext=fontfile=arialbd.ttf:fontsize=44:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=14:x=48:y=h-th-48"
-              f":text='%{{eif\\:(t+{start:.3f})/60\\:d}}\\:%{{eif\\:mod(t+{start:.3f},60)\\:d\\:2}}'")
-    sound = "0:a:0" if has_audio else "1:a:0"
-    if d:
+        v += (f",drawtext=fontfile=arialbd.ttf:fontsize={66 if tall else 44}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=14:x=48:y=h-th-48"
+              f":text='%{{eif\\:(t*{speed}+{start:.3f})/60\\:d}}\\:%{{eif\\:mod(t*{speed}+{start:.3f},60)\\:d\\:2}}'")
+    sound = "1:a:0"
+    if moving(d):       # from the frame of the freeze on, so the frozen picture shows the marks at their first place
+        a += ["-i", str(DATA / f"moving-{r['id']}.mkv")]
+        v += f"[still];[{a.count('-i') - 1}:v]setpts=PTS-STARTPTS+{round((d['t'] - start) * 30)}/30/TB[marks];[still][marks]overlay=eof_action=pass"
+    if d and d["hold"]:
         n, h = min(round((d["t"] - start) * 30), int((stop - start) * 30) - 1), d["hold"] * 30
         png = out.with_suffix(".png")
         png.write_bytes(r["png"])
         a += ["-i", str(png)]
-        v += f",loop=loop={h}:size=1:start={n},setpts=N/30/TB[f];[f][{1 if has_audio else 2}:v]overlay=enable='between(n,{n},{n + h})'"
-        if has_audio:
-            v, sound = (f"[0:a:0]aresample=48000,aformat=channel_layouts=stereo{pause_sound(d, start, math.inf)},apad[a];" + v), "[a]"
+        v += f",loop=loop={h}:size=1:start={n},setpts=N/30/TB[f];[f][{a.count('-i') - 1}:v]overlay=enable='between(n,{n},{n + h})'"
+    if tall:
+        # ponytail: the whole picture over a blurred copy of itself, so no player or goal is cut off. Filling the
+        # screen would need a crop that follows the ball.
+        v += (",split[w1][w2];[w1]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,gblur=sigma=6,"
+              "scale=1080:1920,eq=brightness=-0.12[back];[w2]scale=1080:-2[front];[back][front]overlay=(W-w)/2:(H-h)/2,setsar=1")
+    length = (held(d, stop) - start) / speed
+    if r.get("text"):       # painted by the page for this shape, so it is as big on a vertical video
+        n, png = min(SAY, length), out.with_suffix(".text.png")
+        png.write_bytes(r["text"])
+        a += ["-loop", "1", "-framerate", "30", "-t", f"{n:.3f}", "-i", str(png)]
+        v += (f"[bare];[{a.count('-i') - 1}:v]fade=d={DIP}:alpha=1,fade=t=out:st={n - DIP:.3f}:d={DIP}:alpha=1[text];"
+              "[bare][text]overlay=eof_action=pass")
+    fades = ""
+    if r.get("dip"):        # whether it comes from black, and goes to black
+        fades = f",fade=d={DIP}" * r["dip"][0] + f",fade=t=out:st={length - DIP:.3f}:d={DIP}" * r["dip"][1]
+    v += fades
+    if has_audio:
+        gain = r.get("gain", 1)
+        v, sound = (f"[0:a:0]aresample=48000,aformat=channel_layouts=stereo{pause_sound(d, start, math.inf)}"
+                    + (f",volume={gain},alimiter=limit=0.97:level=disabled:latency=1" if gain != 1 else "")
+                    + fades.replace("fade=", "afade=") + f",apad=whole_dur={length:.3f}[a];" + v), "[a]"
     a += ["-filter_complex", v + "[v]", "-map", "[v]", "-map", sound, "-shortest",
+          "-t", f"{length:.3f}",       # some camcorder files give more video than asked for
           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-video_track_timescale", "30000",
           "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", str(out)]
     # Run from the Windows font folder: a font path holds a colon, which FFmpeg filters would need escaped twice.
     r2 = subprocess.run(a, capture_output=True, cwd=Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" if stamp else None)
     if r2.returncode:
-        raise RuntimeError(f"Cutting failed for {Path(r['path']).name}: " + r2.stderr.decode("utf-8", "replace")[-200:])
+        print(r2.stderr.decode("utf-8", "replace")[-500:], file=sys.stderr)
+        raise RuntimeError(f"{Path(r['path']).name} " + ("could not be cut. The file may be damaged" if Path(r["path"]).exists() else "was not found"))
 
 
 def cut_fast(src, start, stop, out):
@@ -541,14 +717,24 @@ def cut_fast(src, start, stop, out):
                         "-t", f"{stop - start:.3f}", "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
                         "-avoid_negative_ts", "make_zero", str(out)], capture_output=True)
     if r.returncode:
-        raise RuntimeError(f"Fast cutting failed for {Path(src).name}. Try exact cuts: "
-                           + r.stderr.decode("utf-8", "replace")[-200:])
+        print(r.stderr.decode("utf-8", "replace")[-500:], file=sys.stderr)
+        raise RuntimeError(f"{Path(src).name} could not be cut in its own format. Try 1080p")
 
 
-def clip_name(r, ext, used):
+def put(src, out):
+    """Copies under another name first, so a full disk or a sudden stop never leaves half a clip in place of a good one."""
+    tmp = out.with_name(out.name + ".part")
+    try:
+        shutil.copyfile(src, tmp)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def clip_name(r, ext, used, tall=False):
     """Same moment, same name on every export; two clips in one export never share a name."""
     stem = re.sub(r"[^\w .-]", "_", r["stem"])[:80]
-    base = f"{stem}_{int(r['t']) // 60:02d}m{int(r['t']) % 60:02d}s_{r['kind']}"
+    base = f"{stem}_{int(r['t']) // 60:02d}m{int(r['t']) % 60:02d}s_{r['kind']}{'_vertical' if tall else ''}"
     name, n = base + ext, 2
     while name.lower() in used:
         name, n = f"{base} ({n}){ext}", n + 1
@@ -572,7 +758,8 @@ def placed_sounds(edit, rows):
     the picture, plus `shift`. Same rule as `spot` in static/index.html."""
     begin, t = {}, 0
     for r in rows:
-        begin[r["id"]], t = (t, r), t + held(freeze(r), r["stop"]) - r["start"]
+        begin.setdefault(r["id"], (t, r))       # a slow replay has the id of its clip and comes after it
+        t += (held(freeze(r), r["stop"]) - r["start"]) / r.get("speed", 1)
     for a in edit["audio"]:
         if "clip" in a:
             if a["clip"] not in begin:
@@ -581,19 +768,17 @@ def placed_sounds(edit, rows):
             at = t0 + a["skip"] - held(r["draw"], r["start"]) + a["shift"]
             early = max(0, -at)         # starts before the reel does: that part is not heard
             a = {**a, "at": at + early, "skip": a["skip"] + early, "path": r["path"], "draw": r["draw"], "dur": held(r["draw"], r["duration"]),
-                 "len": a["len"] and a["len"] - early}
+                 "vol": a["vol"] * r.get("gain", 1), "len": a["len"] and a["len"] - early}
         yield {**a, "n": min(math.inf if a["len"] is None else a["len"], a["dur"] - a["skip"], t - a["at"])}
 
 
 def mix_sounds(reel, out, edit, rows):
     """Adds the sounds of the Edit tab to a finished reel. The picture is copied, not encoded again."""
-    args, chains = ["-i", str(reel)], [f"[0:a]volume={edit['game']}[s0]"]
+    args, chains, music = ["-i", str(reel)], [f"[0:a]volume={edit['game']}[s0]"], []
     for a in placed_sounds(edit, rows):
         n, skip, pause = a["n"], a["skip"], ""
         if n < 0.05:
             continue
-        if not Path(a["path"]).exists():
-            raise RuntimeError(f"Sound file not found: {Path(a['path']).name}. Put it back or remove it in Edit.")
         k = len(chains)
         if "clip" in a:     # a match video is long, so jump there instead of decoding up to it
             pause = pause_sound(a["draw"], skip, n, k)
@@ -604,8 +789,18 @@ def mix_sounds(reel, out, edit, rows):
                       f"atrim={skip:.3f}:{skip + n:.3f},asetpts=PTS-STARTPTS,volume={a['vol']}"
                       + (f",afade=t=out:st={n - fade:.3f}:d={fade:.3f}" if a["fade"] else "")
                       + f",adelay={round(a['at'] * 1000)}:all=1[s{k}]")
-    chains.append("".join(f"[s{k}]" for k in range(len(chains)))
-                  + f"amix=inputs={len(chains)}:duration=first:normalize=0,alimiter=limit=0.97:level=disabled[out]")
+        if "clip" not in a:
+            music.append(k)
+
+    def mix(ids):
+        return "".join(f"[s{k}]" for k in ids) + f"amix=inputs={len(ids)}:duration={'longest' if ids == music else 'first'}:normalize=0"
+    ids = list(range(len(chains)))
+    if edit["duck"] and music:      # the sound of the match pushes the music down
+        chains += [mix([k for k in ids if k not in music]) + ",asplit[match][key]", mix(music) + "[music]",
+                   "[music][key]sidechaincompress=" + ":".join(f"{k}={v}" for k, v in DUCK.items()) + "[low]",
+                   "[match][low]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.97:level=disabled[out]"]
+    else:
+        chains.append(mix(ids) + ",alimiter=limit=0.97:level=disabled[out]")
     r = subprocess.run([az.FFMPEG, "-y", "-loglevel", "error", "-nostdin", *args, "-filter_complex", ";".join(chains),
                         "-map", "0:v", "-map", "[out]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                         "-movflags", "+faststart", str(out)], capture_output=True)
@@ -613,58 +808,199 @@ def mix_sounds(reel, out, edit, rows):
         raise RuntimeError("Adding the sound failed: " + r.stderr.decode("utf-8", "replace")[-200:])
 
 
-def run_export(rows, folder, clips, reel, fast=False, edit=None, stamp=False):
-    tmp = Path(tempfile.mkdtemp(prefix="vicutera-"))
+def pieces(d, start, n):
+    """What plays of `n` seconds from `start`, both counting the freeze of drawing `d`: (seconds later, second in the recording, length)."""
+    if not d or not d["hold"]:
+        return [(0, start, n)]
+    late = max(start, d["t"] + d["hold"])
+    return [(o, s, x) for o, s, x in ((0, start, min(n, d["t"] - start)), (late - start, late - d["hold"], start + n - late)) if x > 0.01]
+
+
+def timeline_xml(reel, edit, rows):
+    """The edited reel as a Final Cut Pro 7 XML file, which Premiere, Resolve and FilmCraft open. Clips and sounds point to the
+    original files, so every cut can still be changed. A drawing and a slow replay come from the finished reel."""
+    files, video, over, audio, count = {}, [], [], [], 0      # over: a second picture track, for marks that move with the players
+
+    def media(path):
+        if path not in files:
+            cap, info = cv2.VideoCapture(str(path)), az.probe(path)
+            fps = cap.get(cv2.CAP_PROP_FPS) if info["video"] else 30
+            base = max(1, round(fps))
+            files[path] = {"n": len(files) + 1, "info": info, "base": base, "ntsc": abs(fps - base / 1.001) < abs(fps - base), "said": False,
+                           "w": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "h": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))}
+            cap.release()
+        return files[path]
+
+    def rate(f):
+        return f"<rate><timebase>{f['base']}</timebase><ntsc>{'TRUE' if f['ntsc'] else 'FALSE'}</ntsc></rate>"
+
+    def item(path, at, start, n, sound=0, gain=1.0, first=0):
+        """One clip on a track. Its place counts frames of the reel, its cut counts frames of its own file.
+        `first` is the number of a picture whose sound comes right after it; the three then move together."""
+        nonlocal count
+        count += 1
+        f, name = media(path), escape(Path(path).name)
+        fps = f["base"] / (1.001 if f["ntsc"] else 1)
+        body = f'<file id="file-{f["n"]}"/>'
+        if not f["said"]:       # a file is described once, later clips only name it
+            f["said"] = True
+            uri = Path(path).as_uri().replace("file:///", "file://localhost/")
+            body = (f'<file id="file-{f["n"]}"><name>{name}</name><pathurl>{escape(uri)}</pathurl>{rate(f)}'
+                    f'<duration>{round(f["info"]["duration"] * fps)}</duration><media>'
+                    + (f"<video><samplecharacteristics>{rate(f)}<width>{f['w']}</width><height>{f['h']}</height></samplecharacteristics></video>" if f["info"]["video"] else "")
+                    + ("<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>" if f["info"]["audio"] else "")
+                    + "</media></file>")
+        if sound:
+            body += f"<sourcetrack><mediatype>audio</mediatype><trackindex>{sound}</trackindex></sourcetrack>"
+            if gain != 1:       # 3.98 is the loudest these programs know, +12 dB
+                body += ("<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effectcategory>audiolevels</effectcategory>"
+                         "<effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name>"
+                         f"<valuemin>0</valuemin><valuemax>3.98109</valuemax><value>{min(3.98, gain):.4f}</value></parameter></effect></filter>")
+        if first:
+            body += "".join(f"<link><linkclipref>clipitem-{first + k}</linkclipref><mediatype>{'audio' if k else 'video'}</mediatype></link>" for k in range(3))
+        return (f'<clipitem id="clipitem-{count}"><name>{name}</name><enabled>TRUE</enabled>{rate(f)}<start>{round(at * 30)}</start><end>{round((at + n) * 30)}</end>'
+                f"<in>{round(start * fps)}</in><out>{round(start * fps) + max(1, round(n * fps))}</out>{body}</clipitem>")
+
+    def lane(at, n):
+        """The first pair of sound tracks that is free from `at` on."""
+        a = next((a for a in audio if a["end"] <= at + 0.001), None)
+        if not a:
+            a = {"items": ([], [])}
+            audio.append(a)
+        a["end"] = at + n
+        return a["items"]
+
+    def add_sound(path, at, start, n, gain, first=0):
+        if media(path)["info"]["audio"]:
+            for side, items in enumerate(lane(at, n), 1):
+                items.append(item(path, at, start, n, side, gain, first))
+
+    at = 0
+    for r in rows:
+        d, speed = freeze(r), r.get("speed", 1)
+        n = (held(d, r["stop"]) - r["start"]) / speed
+        if speed != 1:
+            video.append(item(reel, at, at, n))
+        else:
+            for o, s, x in pieces(d, r["start"], n):
+                first = count + 1 if media(r["path"])["info"]["audio"] and not r.get("muted") else 0
+                video.append(item(r["path"], at + o, s, x, first=first))
+                if first:
+                    add_sound(r["path"], at + o, s, x, r.get("gain", 1) * edit["game"], first)
+            if d and moving(d):
+                o = d["t"] - r["start"]
+                over.append(item(reel, at + o, at + o, min(d["hold"] + moving(d), n - o)))
+            elif d:
+                o = d["t"] - r["start"]
+                video.insert(len(video) - (o + d["hold"] < n - 0.01), item(reel, at + o, at + o, min(d["hold"], n - o)))
+        at += n
+    for a in placed_sounds(edit, rows):
+        for o, s, x in pieces(a.get("draw"), a["skip"], a["n"]) if a["n"] >= 0.05 else []:
+            add_sound(a["path"], a["at"] + o, s, x, a["vol"])
+    tracks = "".join(f"<track>{''.join(items)}<outputchannelindex>{side}</outputchannelindex></track>" for a in audio for side, items in enumerate(a["items"], 1))
+    seq = "<rate><timebase>30</timebase><ntsc>FALSE</ntsc></rate>"
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4"><sequence id="sequence-1"><name>{escape(Path(reel).stem)}</name>'
+            f"<duration>{round(at * 30)}</duration>{seq}<media><video><format><samplecharacteristics>{seq}<width>1920</width><height>1080</height>"
+            "<pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></format>"
+            f"<track>{''.join(video)}</track>{'<track>' + ''.join(over) + '</track>' if over else ''}</video><audio><numOutputChannels>2</numOutputChannels>"
+            "<format><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics></format>"
+            f"{tracks}</audio></media></sequence></xmeml>\n")
+
+
+class Stopped(Exception):
+    pass
+
+
+def go_on():
+    # ponytail: checked between clips, so stopping waits for the clip in work, a few seconds. Kill FFmpeg if that is too slow.
+    if export["stop"]:
+        raise Stopped
+
+
+def run_export(rows, folder, clips, reel, fast=False, edit=None, stamp=False, tall=False):
+    tmp, half = Path(tempfile.mkdtemp(prefix="vicutera-export-")), folder / "reel.part.mp4"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        audio, parts, used, note = {}, [], set(), ""
+        audio, parts, used, note, saved, left = {}, [], set(), "", 0, []     # left: why a clip is missing
+        if not fast:
+            level(rows)
 
         def exact(i, r):
+            go_on()
             if r["path"] not in audio:
                 audio[r["path"]] = az.probe(r["path"])["audio"]
-            cut(r, tmp / f"{i:04d}.mp4", audio[r["path"]] and not r.get("muted"), stamp)
+            cut(r, tmp / f"{i:04d}.mp4", audio[r["path"]] and not r.get("muted"), stamp, tall)
             return tmp / f"{i:04d}.mp4"
 
         for i, r in enumerate(rows):
-            if fast and freeze(r):      # a drawing changes the picture, so this one has to be encoded
-                part, note = exact(i, r), ". Clips with a drawing were made in 1080p"
-            elif fast:
-                part = tmp / f"fast{i:04d}{Path(r['path']).suffix.lower()}"
-                cut_fast(r["path"], r["start"], r["stop"], part)
-            else:
-                part = exact(i, r)
-            parts.append(part)
+            go_on()
+            export["done"] = i
+            try:
+                if fast and freeze(r):      # a drawing changes the picture, so this one has to be encoded
+                    part, note = exact(i, r), ". Clips with a drawing were made in 1080p"
+                elif fast:
+                    part = tmp / f"fast{i:04d}{Path(r['path']).suffix.lower()}"
+                    cut_fast(r["path"], r["start"], r["stop"], part)
+                else:
+                    part = exact(i, r)
+            except RuntimeError as e:
+                if edit:        # its sounds are placed by time, so a reel with a hole would be wrong
+                    raise
+                left.append(str(e))
+                continue
+            parts.append((r, part))
             if clips:
-                shutil.copyfile(part, folder / clip_name(r, part.suffix, used))
-            export["done"] = i + 1
+                name = clip_name(r, part.suffix, used, tall)
+                try:
+                    put(part, folder / name)
+                    saved += 1
+                except PermissionError:
+                    left.append(f"{name} is open in another program")
+        export["done"] = len(rows)
+        if not parts:
+            raise RuntimeError(left[0])
         if reel and fast:
-            keys = {join_key(r["path"], p) for r, p in zip(rows, parts)}
+            keys = {join_key(r["path"], p) for r, p in parts}
             if len(keys) > 1 or None in keys:
-                note, parts = ". These clips have different formats, so the reel was made in 1080p", []
-                for i, r in enumerate(rows):
+                note = ". These clips have different formats, so the reel was made in 1080p"
+                level(rows)
+                for i, (r, _) in enumerate(parts):
                     export["done"] = i
-                    parts.append(exact(i, r))
+                    parts[i] = r, exact(i, r)
+        go_on()
         if reel:
             lst = tmp / "list.txt"
-            lst.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
-            n, name = 1, "edit" if edit else "reel"
+            lst.write_text("".join(f"file '{p.name}'\n" for _, p in parts), encoding="utf-8")
+            n, name = 1, ("edit" if edit else "reel") + ("_vertical" if tall else "")
             while (folder / f"{name}_{n:03d}.mp4").exists():
                 n += 1
             out = folder / f"{name}_{n:03d}.mp4"
-            joined = tmp / "joined.mp4" if edit else out
+            joined = tmp / "joined.mp4" if edit else half
             r = subprocess.run([az.FFMPEG, "-y", "-loglevel", "error", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(lst),
                                 "-c", "copy", "-movflags", "+faststart", str(joined)], capture_output=True)
             if r.returncode:
                 raise RuntimeError("Joining the clips failed")
             if edit:
-                mix_sounds(joined, out, edit, rows)
+                go_on()
+                mix_sounds(joined, half, edit, rows)
                 note = f" as {out.name}"
-        export.update(state="done", message=f"{len(rows)} clip{'s' if len(rows) != 1 else ''} exported{note}")
+            half.replace(out)
+            if edit and edit.get("xml"):
+                out.with_suffix(".xml").write_text(timeline_xml(out, edit, rows), encoding="utf-8")
+                note += f", with {out.stem}.xml"
+        n = sum("speed" not in r for r, _ in parts) if reel else saved
+        if left:
+            note = f". {len(left)} not saved: {left[0]}"
+        export.update(state="done", message=f"{n} clip{'s' if n != 1 else ''} exported{note}")
+    except Stopped:
+        n = saved
+        export.update(state="stopped", message="Export stopped" + (f". {n} finished clip{'s are' if n != 1 else ' is'} in the highlights folder" if n else ""))
     except Exception as e:
         traceback.print_exc()
         export.update(state="failed", message=str(e))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        half.unlink(missing_ok=True)
 
 
 def kept_clips(c, folder, kinds=KINDS, video_id=None):
@@ -675,17 +1011,24 @@ def kept_clips(c, folder, kinds=KINDS, video_id=None):
     if video_id:
         q += " AND v.id=?"
         args.append(int(video_id))
-    rows, L, dur = [dict(r) for r in c.execute(q, args)], lengths(c), {}
+    rows, L, dur = [dict(r) for r in c.execute(q, args)], lengths(c, folder), {}
     for r in rows:      # a video with no stored duration is probed once
         if r["path"] not in dur:
-            dur[r["path"]] = r["duration"] or az.probe(r["path"])["duration"]
+            dur[r["path"]] = r["duration"] or az.probe(r["path"])["duration"] or 86400       # file gone: its clips stay in the list
         r["duration"], r["draw"] = dur[r["path"]], json.loads(r["draw"] or "null")
+        r["auto"] = r["start"] is None
         r["start"], r["stop"] = clip_span(r, L, r["duration"])
     return sorted(rows, key=lambda r: (r["name"], r["start"]))
 
 
 def get_edit(c, folder):
-    return {"order": [], "hidden": [], "muted": [], "game": 1, "audio": [], **get_setting(c, "edit:" + folder, {})}
+    """`gone` holds sounds taken out of the reel, so undo can bring them back."""
+    return {"order": [], "hidden": [], "muted": [], "slow": [], "text": {}, "fade": False, "duck": False, "game": 1, "audio": [], "gone": [],
+            **get_setting(c, "edit:" + folder, {})}
+
+
+def new_sound_id(edit):
+    return max([a["id"] for a in edit["audio"] + edit["gone"]], default=0) + 1
 
 
 def edit_clips(c, folder, edit):
@@ -700,6 +1043,7 @@ def edit_state():
         folder = get_setting(c, "folder", "")
         edit = get_edit(c, folder)
         rows = edit_clips(c, folder, edit)
+    level(rows)
     by_id = {r["id"]: r for r in rows}
     audio = []
     for a in edit["audio"]:
@@ -709,9 +1053,11 @@ def edit_state():
         path = Path(r["path"] if r else a["path"])
         audio.append({**{k: v for k, v in a.items() if k != "path"}, "name": path.name, "missing": not path.exists(),
                       **({"dur": held(r["draw"], r["duration"])} if r else {})})
-    return {"game": edit["game"], "audio": audio,
-            "clips": [{**{k: r[k] for k in ("id", "video_id", "name", "kind", "t", "start", "stop", "duration", "note", "draw")},
-                       "hidden": r["id"] in edit["hidden"], "muted": r["id"] in edit["muted"]} for r in rows]}
+    return {"game": edit["game"], "fade": edit["fade"], "duck": edit["duck"], "audio": audio,
+            "clips": [{**{k: r[k] for k in ("id", "video_id", "name", "kind", "t", "start", "stop", "auto", "len", "duration", "note", "draw", "gain")},
+                       "text": edit["text"].get(str(r["id"]), ""),
+                       "hidden": r["id"] in edit["hidden"], "muted": r["id"] in edit["muted"],
+                       "slow": r["id"] in edit["slow"]} for r in rows]}
 
 
 @app.post("/api/edit")
@@ -724,13 +1070,22 @@ def save_edit(b: dict = Body(...)):
     with db() as c:
         folder = get_setting(c, "folder", "")
         edit = get_edit(c, folder)
-        for k in ("order", "hidden", "muted"):
+        for k in ("order", "hidden", "muted", "slow"):
             if k in b:
                 edit[k] = [int(i) for i in b[k]]
+        for k in ("fade", "duck"):
+            if k in b:
+                edit[k] = bool(b[k])
+        kept = {r["id"] for r in kept_clips(c, folder)} if "text" in b or "audio" in b else set()
+        if "text" in b:
+            new = {str(int(i)): v.strip() for i, v in b["text"].items() if isinstance(v, str) and v.strip()}
+            if any(len(v) > 80 for v in new.values()):
+                raise HTTPException(400, "The text of a clip can be up to 80 characters")
+            edit["text"] = {**{i: v for i, v in edit["text"].items() if int(i) not in kept}, **new}
         if "game" in b:
             edit["game"] = within(b["game"], 0, 1)
         if "audio" in b:        # paths are never taken from the page; a sound left out is removed
-            known, kept = {a["id"]: a for a in edit["audio"]}, {r["id"] for r in kept_clips(c, folder)}
+            known = {a["id"]: a for a in edit["gone"] + edit["audio"]}
             away = [a for a in edit["audio"] if "clip" in a and a["clip"] not in kept]     # not on the page, so not left out
             edit["audio"] = [{**known[a["id"]], "skip": within(a["skip"], 0, known[a["id"]].get("dur", 86400)),
                               "len": None if a["len"] is None else within(a["len"], 0.05, 86400),
@@ -738,6 +1093,7 @@ def save_edit(b: dict = Body(...)):
                               **({"shift": within(a["shift"], -86400, 86400)} if "clip" in known[a["id"]]
                                  else {"at": within(a["at"], 0, 86400)})}
                              for a in b["audio"] if a["id"] in known] + away
+            edit["gone"] = [a for i, a in known.items() if i not in {a["id"] for a in edit["audio"]}][-50:]
         set_setting(c, "edit:" + folder, edit)
     return {"ok": True}
 
@@ -759,7 +1115,7 @@ def add_sound(b: dict = Body(...)):
     with db() as c:
         folder = get_setting(c, "folder", "")
         edit = get_edit(c, folder)
-        new = max([a["id"] for a in edit["audio"]], default=0) + 1
+        new = new_sound_id(edit)
         edit["audio"].append({"id": new, "path": str(p.resolve()), "dur": info["duration"], "at": 0, "skip": 0,
                               "len": None, "vol": 0.6, "fade": True})
         set_setting(c, "edit:" + folder, edit)
@@ -778,7 +1134,7 @@ def separate_sound(mid):
         edit = get_edit(c, folder)
         if mid in edit["muted"]:
             raise HTTPException(400, "The sound of this clip is already separate")
-        new = max([a["id"] for a in edit["audio"]], default=0) + 1
+        new = new_sound_id(edit)
         edit["muted"].append(mid)
         edit["audio"].append({"id": new, "clip": mid, "shift": 0, "skip": held(r["draw"], r["start"]),
                               "len": held(r["draw"], r["stop"]) - held(r["draw"], r["start"]),
@@ -790,7 +1146,7 @@ def separate_sound(mid):
 def clip_sound(vid, path):
     """The soundtrack of a match as its own small file, for the preview. Export reads the original."""
     out, tmp = DATA / f"sound-{vid}.m4a", DATA / f"sound-{vid}.part.m4a"
-    with preview_lock:
+    with sound_lock:
         if not out.exists():
             info = subprocess.run([az.FFMPEG, "-hide_banner", "-i", path], capture_output=True).stderr
             r = subprocess.run([az.FFMPEG, "-y", "-loglevel", "error", "-nostdin", "-i", path, "-map", "0:a:0",
@@ -837,7 +1193,8 @@ def sound_wave(aid: int, t: float, dt: float):
 def report():
     """Every kept moment of the folder, and suggestions that have a note or a drawing."""
     with db() as c:
-        L, folder = lengths(c), get_setting(c, "folder", "")
+        folder = get_setting(c, "folder", "")
+        L = lengths(c, folder)
         rows = [dict(r) for r in c.execute("""SELECT m.id,m.video_id,v.name,v.duration,m.t,m.start,m.stop,m.len,m.kind,m.status,m.note,m.draw
             FROM moment m JOIN video v ON v.id=m.video_id
             WHERE v.folder=? AND (m.status='kept' OR (m.status='new' AND (m.note<>'' OR m.draw<>''))) ORDER BY v.name,m.t""", (folder,))]
@@ -852,14 +1209,22 @@ def start_export(b: dict = Body(...)):
     kinds = [k for k in b.get("kinds", []) if k in KINDS]
     if not b.get("edit") and (not kinds or not (b.get("clips") or b.get("reel"))):
         raise HTTPException(400, "Choose at least one moment type and one output")
-    edit, stamp = None, bool(b.get("stamp"))        # a time stamp has to be encoded, so it rules out `fast`
+    edit, stamp, tall = None, bool(b.get("stamp")), bool(b.get("vertical"))     # both have to be encoded, so they rule out `fast`
     with db() as c:
         folder = get_setting(c, "folder", "")
         if b.get("edit"):       # exact cuts only: sounds are placed by time, so every clip must have its exact length
-            edit = get_edit(c, folder)
+            edit = {**get_edit(c, folder), "xml": bool(b.get("timeline"))}
             rows = [r for r in edit_clips(c, folder, edit) if r["id"] not in edit["hidden"]]
+            try:
+                texts = {int(i): read_png(x, *((1080, 1920) if tall else (1920, 1080))) for i, x in b.get("texts", {}).items()}
+            except (TypeError, ValueError, AttributeError):
+                raise HTTPException(400, "The text of a clip could not be read")
             for r in rows:
-                r["muted"] = r["id"] in edit["muted"]
+                r["muted"], r["text"] = r["id"] in edit["muted"], texts.get(r["id"])
+            # A slow replay is the same clip once more: half speed, silent, without its drawing. Same rule as `reel` in static/index.html.
+            rows = [x for r in rows for x in ([r, {**r, "draw": None, "text": None, "muted": True, "speed": SLOW}] if r["id"] in edit["slow"] else [r])]
+            for i, r in enumerate(rows):
+                r["dip"] = edit["fade"] and (i > 0, i < len(rows) - 1)
             b = {"reel": True}
         else:
             rows = kept_clips(c, folder, kinds, b.get("video_id"))
@@ -869,14 +1234,33 @@ def start_export(b: dict = Body(...)):
         r["stem"] = r["name"] if stems.count(stem.lower()) > 1 else stem
     if not rows:
         raise HTTPException(400, "No kept moments match. Keep or tag some first.")
+    if edit:        # said now, not after every clip has been cut
+        lost = next((x["path"] for x in [*rows, *placed_sounds(edit, rows)] if x.get("n", 1) >= 0.05 and not Path(x["path"]).exists()), None)
+        if lost:
+            raise HTTPException(400, f"{Path(lost).name} was not found. Put it back, or take it out of the reel.")
     out = Path(folder) / "highlights"
     with export_lock:
         if export["state"] == "running":
             raise HTTPException(409, "An export is already running")
-        export.update(state="running", done=0, total=len(rows), message="", folder=str(out))
+        export.update(state="running", done=0, total=len(rows), message="", folder=str(out), stop=False)
     threading.Thread(target=run_export, args=(rows, out, b.get("clips"), b.get("reel"),
-                                              bool(b.get("fast")) and not stamp, edit, stamp), daemon=True).start()
+                                              bool(b.get("fast")) and not stamp and not tall, edit, stamp, tall), daemon=True).start()
     return {"total": len(rows)}
+
+
+@app.post("/api/export/stop")
+def stop_export():
+    export["stop"] = True
+    return {"ok": True}
+
+
+@app.post("/api/export/open")
+def open_export():
+    """Shows the last export in File Explorer. The folder is never taken from the page."""
+    if not export["folder"] or not Path(export["folder"]).is_dir():
+        raise HTTPException(404, "The highlights folder is no longer there")
+    os.startfile(export["folder"])
+    return {"ok": True}
 
 
 @app.post("/api/quit")

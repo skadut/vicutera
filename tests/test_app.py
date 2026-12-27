@@ -1,4 +1,4 @@
-"""Run: python tests/test_app.py. Drives the real server through SPEC section 11 tests 2 to 6 and 8 to 16 in a temp folder."""
+"""Run: python tests/test_app.py. Drives the real server through SPEC section 11 tests 2 to 6 and 8 to 31 in a temp folder."""
 import base64
 import atexit
 import json
@@ -13,12 +13,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).parent
 TMP = Path(tempfile.mkdtemp(prefix="vicutera-test-"))
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)   # also runs when an assert fails
 os.environ["VICUTERA_DATA"] = str(TMP / "data")
+tempfile.tempdir = os.environ["TMPDIR"] = str(TMP)     # starting the app clears old export folders; not those of a real one
 sys.path.insert(0, str(HERE.parent))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
@@ -132,6 +134,8 @@ assert call(f"/api/video/{va}/thumb?t=99999")[0] == 404
 # Test 3: preview copy
 ok(f"/api/video/{vb}/preview", {})
 assert az.probe(gc.DATA / f"preview-{vb}.mp4")["duration"] > 19
+
+assert call("/api/export/open", {})[0] == 404    # nothing exported yet
 
 # Test 4: two videos of different size and sound in one reel, plus clips that would share one name
 m = v["moments"][0]
@@ -264,10 +268,114 @@ own_sound = next(x for x in ok("/api/edit")["audio"] if x["id"] == own)
 assert abs(own_sound["len"] - (loud["stop"] - loud["start"])) < 0.001
 ok("/api/edit", {"audio": [], "muted": []})
 
+# Test 31: marks that follow players show from their frame on, after the freeze, for as long as the players were followed
+def pngs(n):
+    return b"".join([cv2.imencode(".png", pic)[1].tobytes()] * n)
+def moving(path, body):
+    req = urllib.request.Request(BASE + path, body, {"Content-Type": "application/octet-stream", "X-Vicutera": "1"})
+    try:
+        return urllib.request.urlopen(req, timeout=60).status
+    except urllib.error.HTTPError as e:
+        return e.code
+man = {"k": "player", "c": "cyan", "name": "Dias", "p": [[.5, .5]], "path": [[.5, .5, .1]] * 11}
+marks = {**drawing, "hold": 0, "link": True, "shapes": [man]}
+assert call(f"/api/moment/{loud['id']}", {"draw": {**marks, "shapes": [{**man, "path": []}]}}, "PATCH")[0] == 400
+assert call(f"/api/moment/{loud['id']}", {"draw": {**marks, "shapes": drawing["shapes"]}}, "PATCH")[0] == 400       # an arrow needs a freeze
+assert moving(f"/api/moment/{loud['id']}/moving", b"no picture") == 400 and moving("/api/moment/99999/moving", pngs(1)) == 404
+assert moving(f"/api/moment/{loud['id']}/moving", pngs(31)) == 200
+for hold in (0, 2):
+    ok(f"/api/moment/{loud['id']}", {"draw": {**marks, "hold": hold}}, "PATCH")
+    export(edit=True)
+    seen = newest()[1]
+    red = [bool(f[45, 78, 0] > 180 and f[45, 78, 1] < 90) for f in seen]
+    assert abs(len(seen) - len(plain_pic) - 30 * hold) <= 1 and abs(red.index(True) - 60) <= 1, (hold, len(seen), red.index(True))
+    assert abs(sum(red) - 31 - 30 * hold) <= 2, (hold, sum(red))
+assert call(f"/api/video/{loud['video_id']}/follow", {"t": 1, "seconds": 99, "points": [[.5, .5]]})[0] == 400
+ok(f"/api/moment/{loud['id']}", {"draw": None}, "PATCH")
+
 # Test 15: the time stamp shows only when asked for
 export(edit=True, stamp=True)
 change = abs(newest()[1][10] - plain_pic[10]).mean(axis=2)
 assert change[81:87, 4:14].mean() > 20 > 3 > change[:70].mean(), change[81:87, 4:14].mean()
+
+# Test 17: a slow replay plays the clip once more at half speed, silent. Sounds after it move along, and it is not counted as a clip
+ok("/api/edit", {"slow": [loud["id"]]})
+assert next(x for x in ok("/api/edit")["clips"] if x["id"] == loud["id"])["slow"]
+export(edit=True)
+slow, slow_pic = newest()
+assert gc.export["message"].startswith("1 clip "), gc.export["message"]
+n = len(plain_pic)
+assert abs(len(slow_pic) - 3 * n) <= 3, (len(slow_pic), n)
+assert all(abs(slow_pic[n + 2 * i] - plain_pic[i]).mean() < 3 for i in (15, 60, 120))
+assert abs(slow[:n * 8000 // 30]).max() > 0.05 and abs(slow[n * 8000 // 30 + 2000:]).max() < 0.005
+rows = [{**loud, "draw": None, "id": i} for i in (1, 1, 2)]
+rows[1]["speed"] = gc.SLOW
+placed = list(gc.placed_sounds({"audio": [{"clip": 2, "skip": loud["start"], "shift": 0, "len": 1, "vol": 1}]}, [{**r, "path": ""} for r in rows]))
+assert abs(placed[0]["at"] - 3 * (loud["stop"] - loud["start"])) < 0.01, placed
+ok("/api/edit", {"slow": []})
+
+# Test 18: vertical files have their own names, hold the whole picture and never replace the wide ones
+wide = {p.name: p.stat().st_mtime_ns for p in out.iterdir()}
+export(edit=True, vertical=True, stamp=True)
+export(video_id=va, kinds=["shot"], clips=True, reel=True, vertical=True, fast=True)
+tall = [p for p in out.iterdir() if p.name not in wide]
+assert sorted(p.name.rsplit("_", 1)[-1] for p in tall) == ["001.mp4", "001.mp4", "vertical.mp4"], tall
+for p in tall:
+    film = cv2.VideoCapture(str(p))
+    assert (film.get(cv2.CAP_PROP_FRAME_WIDTH), film.get(cv2.CAP_PROP_FRAME_HEIGHT)) == (1080, 1920), p
+    film.release()
+assert all((out / k).stat().st_mtime_ns == t for k, t in wide.items())
+film = cv2.VideoCapture(str(out / "edit_vertical_001.mp4"))
+middle = cv2.cvtColor(cv2.resize(film.read()[1][656:1264], (160, 90), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+film.release()
+assert abs(middle.astype(int) - plain_pic[0])[:70].mean() < 5, abs(middle.astype(int) - plain_pic[0])[:70].mean()
+for p in tall:
+    p.unlink()
+
+# Test 20: a quiet match is raised to the level of a loud one, and a clip's separated sound with it
+quiet = folder / "quiet.mp4"
+ff("-i", a, "-c:v", "copy", "-af", "volume=-14dB", quiet)
+ok("/api/folder", {"folder": str(folder)})
+vq = next(x["id"] for x in ok("/api/state")["videos"] if x["name"] == quiet.name)
+low = ok(f"/api/video/{vq}/moment", {"t": loud["t"], "kind": loud["kind"]})["id"]
+ok(f"/api/moment/{low}", {"start": loud["start"], "stop": loud["stop"]}, "PATCH")
+e = ok("/api/edit")
+gain = {x["id"]: x["gain"] for x in e["clips"]}
+assert 13 < 20 * np.log10(gain[low] / gain[loud["id"]]) < 15 and gain[silent] == 1, gain
+ok("/api/edit", {"order": [loud["id"], low], "hidden": [x["id"] for x in e["clips"] if x["id"] not in (loud["id"], low)]})
+def halves():
+    both = newest()[0]
+    return [np.sqrt((x ** 2).mean()) for x in (both[2000:len(both) // 2 - 2000], both[len(both) // 2 + 2000:-2000])]
+export(edit=True)
+one, two = halves()
+assert 0.75 < two / one < 1.33, (one, two)
+ok("/api/edit/audio", {"clip": low})
+export(edit=True)
+assert 0.75 < halves()[1] / one < 1.33, (one, halves())
+ok("/api/edit", {"audio": [], "muted": []})
+
+# Test 21: fading to black between clips changes neither the length nor the first and last picture
+export(edit=True)
+flat = newest()[1]
+ok("/api/edit", {"fade": True})
+export(edit=True)
+faded_sound, faded = newest()
+n = len(flat) // 2
+assert ok("/api/edit")["fade"] and abs(len(faded) - len(flat)) <= 1, (len(faded), len(flat))
+assert faded[n - 3:n + 3].mean(axis=(1, 2, 3)).min() < 5 < 40 < min(faded[0].mean(), faded[-2].mean(), faded[n - 15].mean(), faded[n + 15].mean())
+assert abs(faded_sound[n * 8000 // 30 - 150:n * 8000 // 30 + 150]).max() < 0.02
+ok("/api/edit", {"fade": False})
+
+# Test 22: a stopped export leaves no reel behind and keeps the clips it had finished; the next export runs as usual
+had = set(out.iterdir())
+ok("/api/export", {"edit": True})
+ok("/api/export/stop", {})
+wait("stop", lambda: gc.export["state"] != "running")
+assert gc.export["state"] == "stopped" and set(out.iterdir()) == had, gc.export
+export(edit=True)
+ok(f"/api/moment/{low}", method="DELETE")
+quiet.unlink()
+ok("/api/folder", {"folder": str(folder)})
 
 # Test 16: the report lists what was kept, and suggestions with a note
 rep = ok("/api/report")
@@ -303,28 +411,168 @@ assert other.stat().st_size == size and len(list(out.glob("*_00m10s_shot*"))) ==
 # Test 5: closing during detection loses no reviewed moment
 with gc.db() as c:
     c.execute("UPDATE video SET status='working' WHERE id=?", (va,))
+(TMP / "vicutera-export-old").mkdir()       # left by an export that was cut short
 code = "import app; app.reset_interrupted(); c = app.sqlite3.connect(app.DATA / 'vicutera.db');" \
        "print(c.execute(\"SELECT (SELECT COUNT(*) FROM video WHERE status='working'), " \
        "(SELECT COUNT(*) FROM moment WHERE status='kept')\").fetchone())"
 r = subprocess.run([sys.executable, "-c", code], cwd=HERE.parent, capture_output=True, text=True)
 assert r.stdout.strip() == "(0, 3)", (r.stdout, r.stderr[-500:])
+assert not (TMP / "vicutera-export-old").exists()
 
 # Test 6: other sites are refused
 own = {"X-Vicutera": "1", "Content-Type": "application/json"}
 assert call("/api/state", headers={"Host": "evil.example"})[0] == 400
 assert call("/api/state", headers={"Origin": "http://evil.example"})[0] == 403
 assert call(f"/api/video/{va}/thumb?t=1", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
-assert call("/api/lengths", {"shot": 8}, headers={"Content-Type": "application/json"})[0] == 403
+assert call("/api/lengths", method="POST", headers={})[0] == 403      # no body: the answer can come before it is read, which resets the connection
 assert ok("/api/lengths", {"shot": 50}, headers=own) == {"goal": 5, "shot": 20, "save": 3, "moment": 4}
 assert call("/api/lengths", {"pitch": 3}, headers=own)[0] == 400
 assert call("/api/lengths", {"save": "3"}, headers=own)[0] == 400
 assert ok("/api/state")["lengths"]["shot"] == 20
 
-# A removed video takes its preview copy with it, because ids are reused; sources are never changed
+# Test 19: auto lengths belong to the open folder. A folder without its own starts from the ones all folders shared before
+with gc.db() as c:
+    assert gc.lengths(c, "elsewhere") == gc.DEFAULT_LENGTHS
+    gc.set_setting(c, "lengths", {"goal": 9})
+    assert gc.lengths(c, "elsewhere")["goal"] == 9 and gc.lengths(c, str(folder))["goal"] == 5
+
+# Test 23: tags outlive a missing file and a new name. Sources are never changed
 assert {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in (a, b)} == before
-b.unlink()
-ok("/api/folder", {"folder": str(folder)})
+def reopen():
+    ok("/api/folder", {"folder": str(folder)})
+    return {v["name"]: v for v in ok("/api/state")["videos"]}
+aside = TMP / "aside.avi"
+b.rename(aside)
+gone = reopen()[b.name]
+assert gone["id"] == vb and gone["kept"] == 1 and gone["error"] == gc.GONE
+reopen()
+with gc.db() as c:
+    assert gc.video_or_404(c, vb)["path"] == str(b)
+
+# Test 24: one missing or locked file costs one clip, not the export. The Edit tab says it before cutting
+export(kinds=["shot"], clips=True, reel=True)
+assert gc.export["message"].startswith("1 clip exported. 1 not saved: ") and "was not found" in gc.export["message"], gc.export["message"]
+ok("/api/edit", {"hidden": []})
+code, why = call("/api/export", {"edit": True})
+assert code == 400 and "was not found" in json.loads(why)["detail"], why
+mine = next(p for p in out.iterdir() if ".mp4_00m10s_shot.mp4" in p.name)
+with open(mine, "rb"):
+    export(video_id=va, kinds=["goal", "shot"], clips=True, reel=False)
+assert "1 clip exported. 1 not saved: " in gc.export["message"] and "open in another program" in gc.export["message"], gc.export["message"]
+assert not list(out.glob("*.part*"))
+
+aside.rename(folder / "back.avi")
+back = reopen()
+assert back["back.avi"]["id"] == vb and back["back.avi"]["kept"] == 1 and not back["back.avi"]["error"] and len(back) == 2
+a.rename(folder / "x.mp4")      # both files move one name on: match 1 becomes match 2, match 2 becomes match 3
+(folder / "back.avi").rename(folder / "y.avi")
+(folder / "x.mp4").rename(folder / "back.avi")
+both = reopen()
+assert (both["back.avi"]["id"], both["y.avi"]["id"], len(both)) == (va, vb, 2)
+assert (gc.DATA / f"preview-{vb}.mp4").exists()
+
+# Another file under an old name: what was measured of the old one is dropped. A video without any work leaves the list
+ff("-t", "5", "-i", sample, "-c", "copy", folder / "new.mp4")
+(folder / "y.avi").write_bytes((folder / "new.mp4").read_bytes() + b"0")
+both = reopen()
+assert both["y.avi"]["id"] == vb and both["y.avi"]["status"] == "new" and len(both) == 3
 assert not (gc.DATA / f"preview-{vb}.mp4").exists()
+(folder / "new.mp4").unlink()
+assert len(reopen()) == 2
+
+# Test 25: a half-copied file is reported, and cutting beyond its real end stops with an error instead of running forever
+half = folder / "half.mkv"
+ff("-i", sample, "-c", "copy", half)
+half.write_bytes(half.read_bytes()[:half.stat().st_size // 2])
+hid = reopen()["half.mkv"]["id"]
+ok("/api/analyze", {"ids": [hid]})
+wait("half file", lambda: ok(f"/api/video/{hid}")["status"] == "failed", 30)
+assert "not complete" in next(v["error"] for v in ok("/api/state")["videos"] if v["id"] == hid)
+n = az.probe(half)["duration"]
+try:
+    gc.cut({"path": str(half), "start": n - 5, "stop": n - 2, "draw": None}, TMP / "cut.mp4", True)
+    raise AssertionError("nothing to cut there")
+except RuntimeError as e:
+    assert "damaged" in str(e)
+
+# A second project for the tests of the Edit tab: 20 s of green, quiet at first and loud from 10 s on, with music beside it
+cup = TMP / "cup 2025"
+cup.mkdir()
+ff("-f", "lavfi", "-i", "color=green:s=640x360:r=25:d=20", "-f", "lavfi", "-i", "sine=1000:r=48000:d=20,volume='if(lt(t,10),0.02,0.8)':eval=frame",
+   "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", cup / "final.mp4")
+ff("-f", "lavfi", "-i", "sine=440:r=48000:d=30", cup / "song.wav")
+ok("/api/folder", {"folder": str(cup)})
+vid = ok("/api/state")["videos"][0]["id"]
+clip = ok(f"/api/video/{vid}/moment", {"t": 10, "kind": "goal"})["id"]
+ok(f"/api/moment/{clip}", {"start": 5, "stop": 15}, "PATCH")
+song = ok("/api/edit/audio", {"path": str(cup / "song.wav")})["id"]
+edited = lambda: max((cup / "highlights").glob("edit*.mp4"), key=lambda p: p.stat().st_mtime_ns)
+
+# Test 26: the text of a clip shows for its first 3 seconds, in the reel only, and never in the slow replay
+def white(sec):
+    cap = cv2.VideoCapture(str(edited()))
+    cap.set(cv2.CAP_PROP_POS_MSEC, sec * 1000)
+    return cap.read()[1][900:1000, 100:300].min() > 200
+def painted(w, h):
+    pic = np.zeros((h, w, 4), np.uint8)
+    pic[880:1020, 80:320] = 255
+    return base64.b64encode(cv2.imencode(".png", pic)[1].tobytes()).decode()
+ok("/api/edit", {"text": {str(clip): " Cup final "}, "slow": [clip]})
+assert ok("/api/edit")["clips"][0]["text"] == "Cup final"
+assert call("/api/edit", {"text": {str(clip): "x" * 81}})[0] == 400
+assert call("/api/export", {"edit": True, "texts": {str(clip): painted(640, 360)}})[0] == 400
+export(edit=True, texts={str(clip): painted(1920, 1080)})
+assert [white(x) for x in (1, 2, 4, 9, 11, 13)] == [True, True, False, False, False, False]
+assert abs(az.probe(edited())["duration"] - 30) < 0.1
+
+# Test 27: a sound taken out of the reel comes back with undo, and its number is never given to another sound
+was = ok("/api/edit")["audio"]
+ok("/api/edit", {"audio": []})
+other = ok("/api/edit/audio", {"path": str(cup / "song.wav")})["id"]
+assert other != song
+ok("/api/edit", {"audio": was})
+assert [a["id"] for a in ok("/api/edit")["audio"]] == [song]
+
+# Test 28: music goes down under the loud part of a match and stays where it is under the quiet part
+def music(sec):
+    """Level of the 440 Hz tone in one second of the reel, in dB."""
+    raw = subprocess.run([az.FFMPEG, "-loglevel", "error", "-ss", str(sec), "-t", "1", "-i", str(edited()), "-ac", "1", "-ar", "8000",
+                          "-f", "s16le", "-"], capture_output=True).stdout
+    x = np.frombuffer(raw, np.int16)[:8000] / 32768
+    return 20 * np.log10(abs((x * np.hanning(len(x)) * np.exp(-2j * np.pi * 440 * np.arange(len(x)) / 8000)).sum()) / len(x) * 4)
+ok("/api/edit", {"slow": [], "audio": [{**was[0], "at": 0, "skip": 0, "len": None, "vol": 0.3, "fade": False}]})
+export(edit=True)
+flat = music(2), music(8)
+ok("/api/edit", {"duck": True})
+export(edit=True)
+low = music(2), music(8)
+assert abs(flat[0] - flat[1]) < 1 and abs(low[0] - flat[0]) < 1 and 2.5 < flat[1] - low[1] < 5, (flat, low)     # -20 dB is 4 over the limit
+
+# Test 29: the timeline file has every cut and sound at its place, in frames, and points to the original files
+png = base64.b64encode(cv2.imencode(".png", np.zeros((1080, 1920, 4), np.uint8))[1].tobytes()).decode()
+ok(f"/api/moment/{clip}", {"draw": {"t": 8, "hold": 2, "shapes": [{"k": "arrow", "c": "red", "p": [[.1, .1], [.5, .5]]}], "png": png}}, "PATCH")
+ok("/api/edit", {"slow": [clip]})
+export(edit=True, timeline=True)
+assert gc.export["message"].endswith(".xml")
+seq = ET.parse(edited().with_suffix(".xml")).getroot().find("sequence")
+def items(kind, name):
+    return [tuple(int(i.find(k).text) for k in ("start", "end", "in", "out")) for i in seq.find(f"media/{kind}").iter("clipitem") if i.find("name").text == name]
+# 5 to 8 s of the match, 2 s of drawing from the reel, 8 to 15 s of the match, then the slow replay from the reel. The match has 25 frames a second.
+assert items("video", "final.mp4") == [(0, 90, 125, 200), (150, 360, 200, 375)]
+assert items("video", edited().name) == [(90, 150, 90, 150), (360, 960, 360, 960)]
+assert items("audio", "final.mp4") == items("video", "final.mp4") * 2
+assert items("audio", "song.wav") == [(0, 900, 0, 900)] * 2
+assert seq.find(".//pathurl").text.endswith("/cup%202025/final.mp4") and int(seq.find("duration").text) == 960
+
+# Test 30: a project follows its folder to a new name, with its reel, its lengths and the music beside the videos
+ok("/api/lengths", {"goal": 7})
+before = ok("/api/edit"), ok("/api/report"), ok("/api/state")["lengths"]
+moved = TMP / "cup 2026"
+wait("folder free", lambda: not cup.exists() or cup.rename(moved), 20)
+ok("/api/folder", {"folder": str(moved)})
+assert (ok("/api/edit"), ok("/api/report"), ok("/api/state")["lengths"]) == before and not before[0]["audio"][0]["missing"]
+assert str(cup) not in [f["folder"] for f in ok("/api/folders")]
+ok("/api/folder", {"folder": str(folder)})
 
 # Old database (before len and kinds): untouched automatic edges become "not trimmed", hand trims stay
 old = TMP / "old"
@@ -370,7 +618,7 @@ def up():
         return False
 wait("second app", up, 30)
 assert ok("/api/folders") == [{"folder": "f", "videos": 2, "fresh": 1, "kept": 1}]
-assert call("/api/quit", {}, headers={})[0] == 403 and p.poll() is None     # another site cannot close it
+assert call("/api/quit", method="POST", headers={})[0] == 403 and p.poll() is None     # another site cannot close it
 ok("/api/quit", {})
 assert p.wait(10) == 0
 

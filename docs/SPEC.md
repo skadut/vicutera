@@ -8,20 +8,20 @@ You have many match videos of about 10 minutes each. Vicutera finds likely key m
 
 **In scope:** Windows, fixed camera (goal boxes) or moving camera (sound only), CPU only, one user, fully local.
 
-**Out of scope for now:** live capture, tracking the goals or the ball with a moving camera, player identification, accounts, cloud, and automatic publishing without review.
+**Out of scope for now:** live capture, tracking the goals or the ball, recognising who a player is, accounts, cloud, and automatic publishing without review.
 
 **Principle:** the app suggests, you decide. It should show a few false alarms rather than miss a goal.
 
 ## 2. User flow
 
-1. Double-click `start.bat`. The browser opens at `http://127.0.0.1:8000`.
+1. Start Vicutera from the Start menu. It opens in its own window or in the browser, as chosen in the setup. For development, `start.bat` opens the browser at `http://127.0.0.1:8000`.
 2. Open a folder of videos.
 3. If the camera stays still, mark the two goals once. The boxes apply to the whole folder, or to one video if the camera stood somewhere else. If the camera moves, skip this step.
 4. Press **Find moments in all**. Videos are processed one after another.
 5. Review: `Y` keeps, `N` rejects, `G` `S` `V` `M` keep it as goal, shot, save or moment.
 6. Tag anything the app missed with the same keys.
 7. Set a clip's length on its row in Moments, or trim it: zoom the timeline with the mouse wheel, then drag its coloured ends.
-8. Optional: write a note on a moment (`T`), or draw on a frozen picture of it (`D`). In **Edit**, reorder, hide or trim the kept clips, add music or other sounds, and separate a clip's own sound to edit it alone.
+8. Optional: write a note on a moment (`T`), or draw on a frozen picture of it or mark players that it then follows (`D`). In **Edit**, reorder, hide or trim the kept clips, add music or other sounds, and separate a clip's own sound to edit it alone.
 9. Export separate clips, one joined reel, the edited reel, or all of them, into a `highlights` folder beside the videos.
 
 ## 3. Architecture
@@ -44,12 +44,15 @@ FFmpeg decode -> sound + motion -> candidates -> YOLOX check -> score
 |---|---|
 | `start.bat` | First-run install, then launch |
 | `app.py` | API, job queue, storage, export |
-| `analyze.py` | Detection only; no web or database code |
+| `desktop.py` | Start of the installed program (see Desktop program) |
+| `build.bat`, `installer.iss` | PyInstaller, a test of the result, then Inno Setup |
+| `analyze.py` | Detection and following of players; no web or database code |
 | `static/index.html` | The page: markup, style and script |
 | `static/fonts/`, `static/icons/` | Sofia Sans and Sofia Sans Semi Condensed (OFL), the four type icons, and the icons of Cut, Edit and sound |
 | `static/logo.svg` | The logo, used by the app and the README |
 | `README.md`, `docs/GUIDE.md` | Feature page, and the full manual with technical reference |
 | `models/yolox_s.onnx` | Object detector |
+| `models/replay/` | Grey pictures of REPLAY labels, at the size they have on a 960x540 frame |
 | `tests/` | Sample match with known events, and its test |
 | `data/` | Database and playback previews, created at run time |
 
@@ -68,6 +71,7 @@ All series use one point per 0.5 seconds.
 | 7. Candidates | Highest scores, at least 10 s apart | At most 14 per 10 minutes |
 | 8. Object check | YOLOX-S on a full-resolution crop around the busier goal, 1 fps for 7 s | Person 0.35, ball 0.15 |
 | 9. Final score | Weighted sum, plus a bonus when goal motion and cheer coincide | Show at 0.28 or above |
+| 10. Replays | Template match of the labels in `models/replay/` on the frame of each suggestion, at 960x540. A labelled suggestion is left out when an unlabelled one exists up to 30 s before it | Match at 0.65 |
 
 **Weights:** goal motion 0.42, pitch motion 0.05, loudness 0.28, whistle 0.07, players at goal 0.10, ball at goal 0.08. Bonus: 0.20 x goal motion x loudness.
 
@@ -81,23 +85,50 @@ All series use one point per 0.5 seconds.
 
 Checked on 24 December 2026 against the scoreboard in every match, with unchanged weights. All use a moving camera and no goal boxes:
 
-| Match | Goals suggested | Suggestions |
+| Match | Goals suggested | Suggestions (before step 10) |
 |---|---|---|
-| GAME 2 | 2 of 2 | 4 |
-| GAME 4 | 3 of 3 | 6 |
-| GAME 5 | 2 of 2 | 4 |
-| GAME 6 | 4 of 4 | 8 |
-| GAME 8 | 4 of 4 | 8 |
-| MATCH 2 | 1 of 1 | 3 |
-| MATCH 5 | 3 of 3 | 6 |
-| MATCH 8 | 2 of 2 | 5 |
-| **Total, 114 minutes** | **21 of 21** | **44 (3.9 per 10 minutes)** |
+| GAME 2 | 2 of 2 | 2 (4) |
+| GAME 4 | 3 of 3 | 3 (6) |
+| GAME 5 | 2 of 2 | 2 (4) |
+| GAME 6 | 4 of 4 | 5 (8) |
+| GAME 8 | 4 of 4 | 4 (8) |
+| MATCH 2 | 1 of 1 | 1 (3) |
+| MATCH 5 | 3 of 3 | 4 (6) |
+| MATCH 8 | 2 of 2 | 2 (5) |
+| **Total, 114 minutes** | **21 of 21** | **23, or 2.0 per 10 minutes (44, or 3.9)** |
 
-Most of the other suggestions are replays. Goal boxes have not been checked on real footage, because no fixed-camera match was available.
+**Replays:** 21 of the 44 suggestions show a REPLAY label, in two styles. On the frame of the suggestion itself, those score 0.83 to 1.00 and all others 0.48 or less. Frames 1.5 s away are not used: a replay can start that soon after its goal. The two label pictures were cut from these same recordings, so other broadcasters need their own.
+
+**Goal boxes on real footage**, checked on 24 December 2026 with 10 clips of 4 minutes, one per match, from SoccerTrack v2 (4096x1080, fixed camera, CC BY 4.0). Both goals were marked. The set has no list of goals here, so the share of goals found is not known. Each suggestion was judged by eye from two pictures of each goal:
+
+| Seen | Suggestions |
+|---|---|
+| A crowded goalmouth, a save or a corner | about 36 of 60 |
+| Quiet play near a goal | about 15 |
+| Only the goalkeeper, twice with a bus passing behind the goal | about 9 |
+
+- Every clip reached its limit of 6 suggestions, so the score orders moments but does not leave many out. A still camera therefore gives more to reject than sound alone.
+- 9 suggestions had one or two people in the goal area according to YOLOX. 8 were nothing, and 1 was a corner about to be taken. They are not filtered out, by decision: a penalty or a long shot shows the same picture, and a missed goal costs more than one press of `N`.
+- In the night match YOLOX saw nobody in 3 of 6 suggestions, one of them real play. A count of 0 means nothing there.
+- Time: 22 to 118 s for 4 minutes at 4096x1080. No threshold or weight was changed.
 
 **Music guard:** two more matches had music over the recording and filled the list with 27 and 28 useless suggestions. When sound alone is used, the video is at least 5 minutes long and the suggestion limit is reached, the video now fails with a message to tag by hand.
 
 **Learning:** after 8 kept and 8 rejected suggestions, a logistic regression is fitted to those answers. New scores are then 40% fixed weights and 60% learned.
+
+## Following players
+
+`follow` in `analyze.py` answers where up to 6 marked people are, 10 times per second (`TRACK`), for up to 10 seconds. It is used for drawings only and has no part in detection.
+
+| Step | Method |
+|---|---|
+| Look | YOLOX-S on 640 px squares of the full picture, shared by marks that stand close |
+| Camera | Optical flow of grass and lines between two looks, fitted with RANSAC. No fit means a cut to another picture, and everything ends there |
+| Match | Place after camera movement and own speed, height, and shirt colours |
+| Neighbours | Unmarked people close by are followed too, so each body has one owner and a mark does not jump to it |
+| Lost | Up to 1 s hidden is bridged. After that the mark ends |
+
+Checked by eye on 27 December 2026 with 4 or 5 marks over 5 s in four scenes: GAME 4 at 60 s and 112 s, GAME 6 at 85 s, MATCH 5 at 200 s. Every mark was on its player in every sampled picture, until the player left the picture, was hidden for over a second, or the recording cut to a replay. Each took 14 to 24 s. A crowded goalmouth is harder and was not part of it.
 
 ## Screen and timeline
 
@@ -121,7 +152,12 @@ Measured in Chrome on 24 December 2026, 1080p at 60 fps: about 10 pictures per s
 - The preview plays the source videos directly. Two players take turns: one shows the clip, the other waits at the start of the next. Sounds follow the picture and pause while it loads. Small drift is corrected with a playback rate of up to 4% more or less, and a sound that is 0.25 s off jumps. Only sounds near the playhead have a player. The export is exact. Measured: 30.3 s for a 30 s reel of 6 clips from 4 videos.
 - A sound plays for `min(len, dur - skip, reel length - at)` seconds. `spot` in `static/index.html` and `placed_sounds` in `app.py` must keep the same rule, and the same 2 second fade.
 - A separated sound is `{id, clip, shift, skip, len, vol, fade}`, and its moment is listed in `muted`. It starts at `clip's place in the reel + skip - clip.start + shift`, so with `shift` 0 it is in step with the picture after any trim or reorder. When its moment is no longer kept, the entry is stored but not played, and returns with the moment.
+- A slow replay is an extra part after its clip (`slow` lists the moments): the same start and stop, half speed (`SLOW`), silent, without the drawing. `reel` in `static/index.html` and `start_export` in `app.py` must keep the same rule. It is not counted as a clip, and a separated sound is placed from the clip, not from its replay.
+- **Fade to black between clips** (`fade`): 0.25 s out and 0.25 s in (`DIP`) at every place where two parts meet, for the picture and the sound of the clips. Added and separated sounds are left alone. It is a dip and not a crossfade, because an overlap would shorten the reel and move every sound after it. The page shows it while playing only, so a paused first frame stays visible.
 - The timeline zooms like the one in Cut, from the whole reel to 0.5 seconds. Start and End take milliseconds. While the left end of a clip is dragged, the view moves with it, so the end stays under the cursor.
+- **Text on a clip** (`text`, by moment id, up to 80 characters) shows for the first 3 seconds (`SAY`) and not in a slow replay. The page paints it as a PNG in the shape of the export and sends it along (`texts`), so preview and file look the same. Notes are never used for it.
+- **Lower the music under cheers** (`duck`): the sound of the match pushes added music down (`DUCK`, FFmpeg `sidechaincompress`). The preview copies this with an analyser. Measured on 8 matches after levelling: play near -25 dB, goals at -14 to -17. Music under play stays as it is, and drops 5 to 12 dB under a cheer.
+- **Undo and redo** live in the page: a copy of the edit before each change, cleared when the Edit tab is opened again. Steps are merged only while an arrow key is held. Undoing a trim gives back the automatic length. The server keeps the last 50 removed sounds in `gone`, so an undone removal finds its file.
 - One thing is selected at a time: a clip or a sound. Sounds that do not overlap share a row.
 - Every change saves only the part it touched.
 
@@ -131,16 +167,34 @@ Each moment has one note of up to 500 characters, edited under the Moments list 
 
 ## Drawings
 
-- One per moment: a second in the video, 1 to 10 seconds to hold, and arrows, circles and free lines as fractions of the picture. While drawing, everything else on the page is locked, so nothing can move the picture.
+- One per moment: a second in the video, 1 to 10 seconds to hold (0 is allowed when it has only players), and arrows, circles and free lines as fractions of the picture. While drawing, everything else on the page is locked, so nothing can move the picture.
 - It counts only while its second lies inside the clip. The clip is then longer by the hold time, in Cut, in the reel and in every export.
 - Two clocks: time in the recording, and time including the freeze. `held` and `unheld` translate, with the same rule in `static/index.html` and `app.py`. A separated sound is stored on the second clock and moves along when the drawing changes (`retime_sounds`).
 - The clip's sound is silent during the freeze. Added sounds play on.
 - The page paints the PNG that the export lays over the video, so the preview and the file look the same.
 - In an original-quality export, a clip with a drawing is still encoded in 1080p.
+- **Players** are shapes `{k: 'player', c, name, p, path}`; `path` holds `[x, y, height]` per tenth of a second from the drawn picture on, and `link` joins them. The video stands still for the hold, if any, with everything drawn; then arrows and circles go and the marks move along. `moving` in `app.py` and `moves` in `static/index.html` must agree on how long.
+- The page paints the moving marks as one 1920x1080 PNG per frame at 30 fps and sends them after saving. The server keeps them as `data/moving-<moment id>.mkv` and lays that over the clip. A file that no longer has a drawing is removed at the next start.
+- Paths are sampled from `fps=30`, the same frames as the export. Sampling at 10 fps directly put the rings ahead of the feet in fast pans.
+- Marks do not show in a slow replay.
+
+## Desktop program
+
+- `desktop.py` runs the same server and page. The window is pywebview on WebView2; `--browser`, or a PC without WebView2, uses the browser.
+- It listens on port 47816, so it can run beside `start.bat` and its browser storage stays its own. The port is taken before slow imports. A second start finds it taken, calls `POST /api/show` and ends.
+- Data is in `%LOCALAPPDATA%\Vicutera`, with `log.txt`. `VICUTERA_DATA` overrides it.
+- The X calls `leave()` in the page: it saves what is being typed, asks when an export or a search runs, then quits.
+- `app.py` opens file windows as `python -c ...`. In the installed program `sys.executable` is Vicutera itself, so `desktop.py` runs `-c` too.
+- Setup installs for one user, without an administrator, and removes the old `_internal` folder before an update. `AppMutex` makes it wait until Vicutera is closed. Removing the program leaves the data.
+- `tests/test_desktop.py` drives the built program in both modes: second start, detection with the model, export, exit.
 
 ## Report tab
 
-Kept moments of the folder, and suggestions with a note or a drawing. Counts per match hold kept moments only. Search needs every typed word to be in the note, file name, type or time. The print version is the same page with print styles: dark on white, no controls. Notes are never put on a video; the only text an export can add is the time in the recording, off by default.
+Kept moments of the folder, and suggestions with a note or a drawing. Counts per match hold kept moments only. Search needs every typed word to be in the note, file name, type or time. The print version is the same page with print styles: dark on white, no controls. Notes are never put on a video; an export adds text only when asked: the time in the recording, or what was typed as text on a clip.
+
+## Export window
+
+Choices on the left, their result on the right: a real frame of the first clip in the chosen shape, the number of clips, their total length and the files. The counts come from `GET /api/report`, asked for after pending changes are saved. A type with nothing kept is dimmed. Export is off, with the reason shown, when nothing would come out. The result of the last export shows until a choice changes or the window is opened again. In Edit only the right side is shown.
 
 ## Clip length
 
@@ -149,23 +203,26 @@ The first of these that is set: edges trimmed by hand, the moment's own length, 
 | Rule | Value |
 |---|---|
 | Default auto lengths | Goal 5, Shot 8, Save 3, Moment 4 seconds |
-| Auto length range | 1 to 20 s, whole seconds, set with **Auto lengths** beside **Zoom to clip** |
+| Auto length range | 1 to 20 s, whole seconds, one set per folder, set with **Auto lengths** beside **Zoom to clip** |
 | Own length range | 0.5 to 20 s, decimals allowed, set on the selected row in Moments; **Reset** returns to the auto length |
 | Shortest clip | 0.5 s |
 | Placement | 60% before the tag, 40% after, shifted to stay inside the video |
 
-Changing an auto length moves every clip of that type at once, in every match, kept ones included, except moments with an own length or a hand trim.
+Changing an auto length moves every clip of that type at once, in every match of the folder, kept ones included, except moments with an own length or a hand trim.
 
 ## 6. Data model
 
 | Table | Fields |
 |---|---|
-| `video` | id, path (unique), folder, name, status, error, duration, curve, zones, reviewed |
+| `video` | id, path (unique), folder, name, status, error, duration, curve, zones, reviewed, loud, size |
 | `moment` | id, video_id, t, start, stop, len, kind, source, status, score, feats, note, draw, png |
-| `setting` | k, v (open folder, `lengths`, goal boxes per folder, `edit:<folder>`) |
+| `setting` | k, v (open folder, `lengths:<folder>`, goal boxes per folder, `edit:<folder>`). The older shared `lengths` is only a starting point |
 
 - `video.status`: new, queued, working, ready, failed
 - `moment.kind`: goal, shot, save, moment
+- `video.loud`: loudness of the whole video in LUFS, or empty until it is needed. Detection clears it.
+- `video.size`: bytes. When a folder is opened, a file with a new name and a known size is the renamed video and keeps its moments; a known name with another size is a replaced file and has to be checked again. A missing video keeps its row while it has kept, rejected, noted or drawn moments.
+- A renamed or moved folder keeps its project: when a folder that was never opened holds at least half of the videos of a project whose folder is gone, by size, its rows and settings move along (`move_project`), with music kept inside the folder.
 - `moment.len`: own length, or empty. `start` and `stop` hold hand-trimmed edges only.
 - `moment.source`: auto, manual
 - `moment.status`: new, kept, rejected
@@ -173,7 +230,7 @@ Changing an auto length moves every clip of that type at once, in every match, k
 
 Running detection again replaces unreviewed suggestions without a note or drawing only. Your decisions, tags and notes stay.
 
-An older database is upgraded at first start: the `len`, `note`, `draw` and `png` columns are added, `skill` moments become `moment`, and clips that were never trimmed take the new auto lengths.
+An older database is upgraded at first start: the `len`, `note`, `draw`, `png`, `loud` and `size` columns are added, `skill` moments become `moment`, and clips that were never trimmed take the new auto lengths.
 
 ## 7. API
 
@@ -192,25 +249,33 @@ An older database is upgraded at first start: the `len`, `note`, `draw` and `png
 | `POST /api/video/{id}/preview` | Make a playable copy when the browser cannot play the original |
 | `POST /api/video/{id}/zones` | Save goal boxes; scope is `video` or `folder` |
 | `POST /api/analyze` | Queue videos by id |
+| `POST /api/video/{id}/follow` | Follow people from `{t, seconds, points}`; 0 seconds only finds them. One at a time |
+| `POST /api/moment/{id}/moving` | Raw PNG pictures of the marks that move, 30 per second |
 | `POST /api/video/{id}/moment` | Add a manual tag |
 | `PATCH /api/moment/{id}` | Change `kind`, `status`, `note`, `draw` (null removes it), `len` (number, or null to reset), or `start` and `stop` together |
 | `DELETE /api/moment/{id}` | Remove a manual tag |
-| `POST /api/lengths` | Auto lengths `{goal, shot, save, moment}` |
+| `POST /api/lengths` | Auto lengths `{goal, shot, save, moment}` of the open folder |
 | `GET /api/edit` | The edited reel: clips in order, match volume, sounds with `missing` |
-| `POST /api/edit` | Save any of `order`, `hidden`, `muted`, `game`, `audio`. A sound left out of `audio` is removed; paths are ignored |
+| `POST /api/edit` | Save any of `order`, `hidden`, `muted`, `slow`, `text`, `fade`, `duck`, `game`, `audio`. A sound left out of `audio` is removed, and returns when its id is sent again; paths are ignored |
 | `POST /api/edit/audio` | Add a sound through the Windows file dialog, or from `path`; `clip` separates the sound of that moment |
 | `GET /api/edit/audio/{id}/file`, `.../wave` | Stream a sound, or its waveform as one PNG; `t` and `dt` pick a part of it |
 | `GET /static/...` | Fonts, icons and logo |
-| `POST /api/export` | Start an export; `fast` is `true` for original quality (stream copy) or `false` for 1080p MP4. `edit: true` exports the edited reel; `stamp: true` shows the time in the recording and needs 1080p |
+| `POST /api/export` | Start an export; `fast` is `true` for original quality (stream copy) or `false` for 1080p MP4. `edit: true` exports the edited reel, with `texts` as PNGs by moment id and `timeline: true` for the XML file; `stamp: true` shows the time in the recording, and `vertical: true` makes 1080x1920; both need 1080p, so they switch `fast` off |
+| `POST /api/export/stop` | Stop after the clip in work. Finished separate clips stay, an unfinished reel is not written |
+| `POST /api/export/open` | Show the folder of the last export in File Explorer. The page cannot choose the folder |
 
 ## 8. Export
 
 - Two quality modes cover separate clips and the joined reel. **1080p MP4, cut at the exact time** (default) re-encodes to H.264 and AAC at 1080p, 30 fps, CRF 20. Cuts are frame-accurate and clips from different cameras can be joined. **Original, much faster** stream-copies: no quality loss, the source's format and file extension are kept, and it can start a few seconds early because it begins at the keyframe before the start.
 - An original-quality reel is joined by stream copy only when every part has the same `join_key` (stream parameters and decoder setup). Otherwise it is re-encoded and the message says so.
 - The edited reel (`edit_NNN.mp4`) always uses exact cuts, then mixes the sounds and copies the picture.
+- **Timeline file** (`timeline_xml`): Final Cut Pro 7 XML (xmeml 4) beside the reel, `edit_NNN.xml`. Clips and sounds point to the original files with their gain, at most +12 dB; a freeze and a slow replay are cut from the finished reel. Left out: text, fades, lowering of music. Not made for vertical. FilmCraft's importer read it without a warning, and 20 picture and 36 sound items matched the reel within one frame. Not opened in Premiere or Resolve.
+- **Even loudness:** each match gets one gain that brings it to -20 LUFS (EBU R128, whole video), at most +20 dB, with a limiter at 0.97. One value per match keeps the difference between a cheer and a pass. The Edit preview uses the same gain through Web Audio. Original quality is not changed. Measured on 8 matches: five at -19.3 to -20.2 LUFS, three at -32.2 to -32.6, so a mixed reel used to jump by about 12 dB. Measuring takes about 1 s per match.
+- **Vertical, 9:16** puts the whole 16:9 picture over a blurred, darkened copy of itself. Nothing is cropped, because a fixed crop would cut off the ball or the goal. Its files have `_vertical` in their name, so they never replace wide ones.
 - In re-encoded output, other aspect ratios are padded, not stretched. Silent videos get a silent audio track.
 - Each clip is cut to the start and end shown on the timeline (see Clip length).
-- Source videos are never modified. Reels are numbered, not overwritten. A clip with the same video, time and type is replaced. If two clips in one export would get the same name, the second gets `" (2)"`.
+- Source videos are never modified. Reels are numbered, not overwritten. A clip with the same video, time and type is replaced. If two clips in one export would get the same name, the second gets `" (2)"`. Files are written under a temporary name first, so a full disk or a sudden stop leaves no broken file.
+- A clip that cannot be cut or saved is left out and named in the message; the others are made. The edited reel is refused before cutting when a video or sound is missing, because its sounds are placed by time.
 
 ## 9. Security and privacy
 
@@ -227,13 +292,13 @@ Any later phase must keep all five.
 | Phase | Work | Gate before moving on | State |
 |---|---|---|---|
 | 1. Tag and cut | Queue, player, tagging, export | Tag and export work on 3 of your own videos on Windows | Built, Windows check pending |
-| 2. Suggestions | Sound, motion, YOLOX, review keys | On 5 real videos: at least 90% of goals suggested, at most 14 suggestions per 10 minutes | Measured: 21 of 21 goals in 8 matches, 3.9 suggestions per 10 minutes. Waiting for the owner's approval |
+| 2. Suggestions | Sound, motion, YOLOX, review keys | On 5 real videos: at least 90% of goals suggested, at most 14 suggestions per 10 minutes | Measured: 21 of 21 goals in 8 matches, 2.0 suggestions per 10 minutes. Waiting for the owner's approval |
 | 3. Tune | Adjust thresholds from your misses and rejections | Review takes under 2 minutes per 10-minute video | Not started |
-| 4. Extend | Only what phase 3 shows is needed: a sound model, a goal and ball model trained on your pitch, Intel OpenVINO acceleration, slow-motion replays, score overlay | One measured improvement per addition | Not started |
+| 4. Extend | Only what phase 3 shows is needed: a sound model, a goal and ball model trained on your pitch, Intel OpenVINO acceleration, score overlay | One measured improvement per addition | Not started |
 
 ## 11. Acceptance tests
 
-1. `python tests/test_detection.py` passes: 4 of 4 known events found, with no more than 7 suggestions. It also checks that sound alone finds both goals.
+1. `python tests/test_detection.py` passes: 4 of 4 known events found, with no more than 7 suggestions. It also checks that sound alone finds both goals, and that a labelled replay is left out only when the moment it repeats is there.
 2. A folder with spaces, brackets and non-English letters in file names loads, analyses and exports.
 3. An HEVC or AVI file plays after preview conversion.
 4. Clips from two videos with different resolutions join into one reel with working sound.
@@ -249,14 +314,29 @@ Any later phase must keep all five.
 14. A drawing makes its clip longer by the hold time, shows only during it, and picture and sound are in step after it, also with a separated sound.
 15. The time stamp shows only when asked for.
 16. The report lists every kept moment, and suggestions with a note.
+17. A slow replay adds its clip once more at half speed and silent, and what follows moves along.
+18. Vertical files are 1080x1920, show the whole picture and do not replace wide ones.
+19. Auto lengths changed in one folder leave the others alone.
+20. A quiet match is as loud as a loud one in the reel, also when its sound is separated.
+21. Fading between clips goes to black at the cut and keeps the length of the reel.
+22. A stopped export leaves no reel behind, and the next export runs as usual.
+23. Moments outlive a missing file and a renamed one, also when two files trade names. Sources are never changed.
+24. One missing or locked file costs one clip, not the export.
+25. A half-copied file is reported, and an export from it ends with an error.
+26. Text shows on its clip for 3 seconds, wide and vertical, and not in the slow replay.
+27. A removed sound comes back with its file when the removal is undone.
+28. Music gets quieter under a loud match and stays as it is under a quiet one.
+29. The timeline file lists every clip and sound at the place it has in the reel.
+30. A renamed folder opens as the same project, with its edit, lengths and music.
+31. Marks on players move over the clip for the followed time, after the hold, in clip, reel and timeline file, and are gone when the drawing is removed.
 
-Tests 2 to 6 and 8 to 16 are automated in `tests\test_app.py`, which starts the real server in a temporary folder. `VICUTERA_DATA` moves the data folder there. Run it with `.venv\Scripts\python.exe tests\test_app.py`.
+Tests 2 to 6 and 8 to 31 are automated in `tests\test_app.py`, which starts the real server in a temporary folder. `VICUTERA_DATA` moves the data folder there. Run it with `.venv\Scripts\python.exe tests\test_app.py`.
 
 ## 12. Risks
 
 | Risk | Effect | Response |
 |---|---|---|
-| Real matches tested so far all have a moving camera | Accuracy with goal boxes is only known on the sample match | Check the first fixed-camera match by hand |
+| No fixed-camera match with a known list of goals | How many goals are found with goal boxes is only known on the sample match | Check the first own fixed-camera match by hand |
 | Music over the recording | Goals cannot be heard | The app says so; tag by hand |
 | A loud near miss scores as high as a goal | The score cannot tell a goal from a shot | You label the type with one key; a goal-line model is a phase 4 option |
 | Ball is tiny in a wide shot | Ball detection often fails | Low weight; motion and sound lead |
@@ -267,7 +347,7 @@ Tests 2 to 6 and 8 to 16 are automated in `tests\test_app.py`, which starts the 
 
 ## 13. Open decisions
 
-1. **Shell:** decided: stay in the browser. The app was called GoalCut until 24 December 2026. The earlier Go and Wails video cutter in this repository was replaced by Vicutera, and its lossless cut, trim handles, filmstrip and typed times were carried over.
+1. **Shell:** decided on 27 December 2026: one setup file, and the person installing chooses an own window or the browser. Python and the page stay; a rewrite in another language would not make cutting or detection faster. The app was called GoalCut until 24 December 2026. The earlier Go and Wails video cutter in this repository was replaced by Vicutera, and its lossless cut, trim handles, filmstrip and typed times were carried over.
 2. **Frontend:** keep one plain HTML file, or move to React, TypeScript, Vite and Zustand once the UI grows?
 3. **Export:** decided: separate clips have two modes. The default re-encodes for accurate cuts. "Original quality, much faster" stream-copies and cuts at keyframes. The joined reel is always re-encoded.
 

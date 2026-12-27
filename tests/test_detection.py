@@ -1,5 +1,7 @@
 """Run: python tests/test_detection.py. Uses the illustrated sample match with known events."""
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -22,4 +24,15 @@ r2 = az.analyze(HERE / "sample-match.mp4", [])
 print("by sound:", [(m["t"], float(m["score"])) for m in r2["moments"]])
 assert all(any(abs(m["t"] - t) <= 6 for m in r2["moments"]) for t in (21, 70)), "a goal was missed by sound"
 assert len(r2["moments"]) <= 7, "too many suggestions by sound"
+# A replay is left out when the moment it repeats is suggested too. The label is laid over the sample from second 30 to 40
+with tempfile.TemporaryDirectory() as tmp:
+    for label in sorted((HERE.parent / "models" / "replay").glob("*.png")):
+        film = Path(tmp) / f"{label.stem}.mp4"
+        subprocess.run([az.FFMPEG, "-loglevel", "error", "-t", "45", "-i", str(HERE / "sample-match.mp4"), "-i", str(label), "-filter_complex",
+                        "[0:v]scale=960:540[v];[v][1:v]overlay=50:470:enable='between(t,30,40)'", "-an", "-crf", "28", str(film)], check=True)
+        times = lambda *t: [m["t"] for m in az.drop_replays(film, [{"t": x} for x in t])]
+        assert times(20, 25, 35, 42) == [20, 25, 42] and times(35, 42) == [35, 42], (label.name, times(20, 25, 35, 42))
+# Following a player: found by a click, kept for 3 seconds of running, and nobody where nobody is
+there, nobody = az.follow(HERE / "sample-match.mp4", 20, 3, [(0.27, 0.53), (0.5, 0.02)])
+assert len(there) >= 25 and not nobody and abs(there[0][0] - 0.27) < 0.01 and abs(there[-1][1] - 0.469) < 0.03, (len(there), there[-1:], nobody)
 print(f"PASS in {time.time() - t0:.1f}s for {r['duration']:.0f}s of video")

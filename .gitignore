@@ -2,6 +2,10 @@
 data/
 __pycache__/
 
+# made by build.bat
+build/
+dist/
+
 # local handover notes
 handover/
 

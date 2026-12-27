@@ -16,6 +16,9 @@ FPS, W, H = 4, 480, 270    # motion analysis resolution
 MAX_SUGGESTIONS = 14       # per 10 minutes of video
 MIN_GAP = 10.0             # seconds between suggestions
 MIN_SCORE = 0.28
+ENOUGH = 8                 # answers of each kind before suggestions are tuned on them
+REPLAY_MATCH = 0.65        # measured: replays 0.83 and up, all other moments 0.48 and down
+TRACK = 10                 # positions per second when following a player
 FEATURES = ["goal_motion", "pitch_motion", "loudness", "whistle", "players", "ball"]
 DEFAULT_WEIGHTS = np.array([0.42, 0.05, 0.28, 0.07, 0.10, 0.08])
 # Without goal boxes the camera may pan, and panning drowns real movement, so sound decides.
@@ -140,7 +143,8 @@ class Detector:
             st.append(np.full((k * k, 1), s))
         self.grid, self.stride = np.concatenate(g), np.concatenate(st)
 
-    def __call__(self, img):
+    def boxes(self, img):
+        """People and balls as {class: [(x, y, w, h, score)]}, in pixels of `img`."""
         r = min(640 / img.shape[0], 640 / img.shape[1])
         small = cv2.resize(img, (max(1, int(img.shape[1] * r)), max(1, int(img.shape[0] * r))))
         pad = np.full((640, 640, 3), 114, np.uint8)
@@ -154,8 +158,140 @@ class Detector:
             k = sc > thr
             boxes = np.concatenate([xy[k] - wh[k] / 2, wh[k]], 1)
             keep = cv2.dnn.NMSBoxes(boxes.tolist(), sc[k].tolist(), thr, 0.5) if k.any() else []
-            found[cls] = [float(sc[k][i]) for i in np.array(keep).flatten()]
-        return len(found[0]), max(found[32], default=0.0)
+            found[cls] = [(*(boxes[i] / r).tolist(), float(sc[k][i])) for i in np.array(keep).flatten()]
+        return found
+
+    def __call__(self, img):
+        found = self.boxes(img)
+        return len(found[0]), max((b[4] for b in found[32]), default=0.0)
+
+
+def _camera(old, new):
+    """How the picture moved between two small grey frames, as a 2x3 matrix. Most corners belong to the ground and the fence.
+    None when they show different things: a cut to another picture."""
+    p = cv2.goodFeaturesToTrack(old, 300, 0.01, 8)
+    if p is None or len(p) < 20:
+        return np.eye(2, 3)
+    q, ok, _ = cv2.calcOpticalFlowPyrLK(old, new, p, None, winSize=(31, 31), maxLevel=4)
+    ok = ok.ravel() == 1
+    if ok.sum() < 8:
+        return None
+    m, used = cv2.estimateAffinePartial2D(p[ok], q[ok], ransacReprojThreshold=2)
+    return None if m is None or used.sum() < 0.25 * len(p) or not 0.8 < np.hypot(m[0, 0], m[0, 1]) < 1.25 else m
+
+
+def _shirt(img, x, y, w, h):
+    """Colours of the upper body, to tell two teams apart."""
+    a = img[max(0, int(y + h * 0.15)):int(y + h * 0.55), max(0, int(x + w * 0.2)):int(x + w * 0.8)]
+    if a.size < 30:
+        return None
+    hsv = cv2.cvtColor(a, cv2.COLOR_BGR2HSV)
+    return cv2.normalize(cv2.calcHist([hsv], [0, 1, 2], None, [12, 4, 4], [0, 180, 0, 256, 0, 256]), None, 1, 0, cv2.NORM_L1)
+
+
+def follow(path, t, seconds, points, progress=lambda frac: None):
+    """Follows the players at `points` from second `t`. For each: [x, y of the feet, body height] every 1/TRACK s, as fractions of
+    the picture. The list ends early when the player is lost or the recording cuts to another picture, and is empty when nobody is there."""
+    cap = cv2.VideoCapture(str(path))
+    W, H = (int(cap.get(k)) for k in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    if not W or not H:
+        raise RuntimeError("This video could not be decoded")
+    k = min(1, 1920 / W)
+    W, H = int(W * k) // 2 * 2, int(H * k) // 2 * 2
+    p = _pipe(["-ss", f"{t:.3f}", "-t", f"{seconds + 0.2:.3f}", "-i", str(path), "-an", "-vf", f"fps=30,framestep={30 // TRACK},scale={W}:{H}", "-pix_fmt", "bgr24", "-f", "rawvideo"])
+    det, n, small, z = Detector(), int(seconds * TRACK) + 1, None, 640 / W
+
+    def people(img, spots):
+        """Everyone near `spots` [(x, y, size of the square to look at)]. One look covers all spots that lie well inside it."""
+        seen, looks = [], []
+        for x, y, side in spots:
+            if any(a + s * 0.2 < x < a + s * 0.8 and b + s * 0.2 < y < b + s * 0.8 and s < side * 1.5 for a, b, s in looks):
+                continue
+            side = int(min(side, W, H))
+            x, y = int(np.clip(x - side / 2, 0, W - side)), int(np.clip(y - side / 2, 0, H - side))
+            looks.append((x, y, side))
+            for a, b, w, h, _ in det.boxes(img[y:y + side, x:x + side])[0]:
+                cut = (a < 2 and x > 0) or (b < 2 and y > 0) or (a + w > side - 2 and x + side < W) or (b + h > side - 2 and y + side < H)
+                if not cut and all(np.hypot(a + x - c[0], b + y - c[1]) > 0.2 * h for c in seen):
+                    seen.append((a + x, b + y, w, h))
+        return seen
+
+    # The people around the chosen ones are followed too: when a player is hidden, the body in front already has an owner.
+    men = []
+    for i in range(n):
+        raw = p.stdout.read(W * H * 3)
+        if len(raw) < W * H * 3:
+            break
+        img = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
+        grey = cv2.cvtColor(cv2.resize(img, (640, H * 640 // W), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        cam = _camera(small, grey) if i else None
+        small, pairs = grey, []
+        if i == 0:
+            for x, y in points:         # the click may be on the body or at the feet
+                x, y, best = x * W, y * H, None
+                for side in (640, 320):
+                    near = [(np.hypot(max(b[0] - x, 0, x - b[0] - b[2]), max(b[1] - y, 0, y - b[1] - b[3])) / b[3], abs(b[0] + b[2] / 2 - x), b)
+                            for b in people(img, [(x, y, side)])]
+                    if near and min(near)[0] < 0.35:
+                        best = min(near)[2]
+                        break
+                men.append({"mine": True, "path": [], "lost": 0, "v": np.zeros(2), "box": best})
+            for m in men:
+                if m["box"]:
+                    x, y, w, h = m["box"]
+                    m.update(at=np.array([x + w / 2, y + h]), h=h, coat=_shirt(img, *m["box"]))
+                    m["path"].append([*m["at"], h])
+            continue
+        men = [m for m in men if m["mine"] or m["lost"] <= 5]
+        live = [m for m in men if m["path"] and m["lost"] <= TRACK]
+        if cam is None or not any(m["mine"] for m in live):
+            break
+        for m in live:
+            m["cam"] = (cam[:, :2] @ (m["at"] * z) + cam[:, 2]) / z     # where that spot on the ground is now
+        boxes = people(img, [(*(m["cam"] + m["v"] - [0, m["h"] / 2]), float(np.clip(m["h"] * 7, 256, 640 if m["h"] < 200 else 1080))) for m in live if m["mine"]])
+        coats = [_shirt(img, *b) for b in boxes]
+        for j, m in enumerate(live):
+            for q, (x, y, w, h) in enumerate(boxes):
+                d = np.hypot(*(np.array([x + w / 2, y + h]) - m["cam"] - m["v"])) / m["h"]
+                far = cv2.compareHist(m["coat"], coats[q], cv2.HISTCMP_BHATTACHARYYA) if coats[q] is not None and m["coat"] is not None else 0.5
+                cost = d + 1.2 * far + abs(np.log(h / m["h"]))
+                if d < 0.6 + 0.06 * m["lost"] and cost < 1.4:
+                    pairs.append((cost, j, q))
+        taken, owned = set(), set()
+        for _, j, q in sorted(pairs):         # the surest match first; one body is one player
+            if j in taken or q in owned:
+                continue
+            taken.add(j)
+            owned.add(q)
+            m, (x, y, w, h) = live[j], boxes[q]
+            feet = np.array([x + w / 2, y + h])
+            m["v"] = 0.7 * m["v"] + 0.3 * (feet - m["cam"]) / (m["lost"] + 1)
+            m["h"] = 0.8 * m["h"] + 0.2 * h
+            if coats[q] is not None:
+                m["coat"] = coats[q] if m["coat"] is None else 0.9 * m["coat"] + 0.1 * coats[q]
+            m["at"], m["lost"] = feet, 0
+        for j, m in enumerate(live):
+            if j not in taken:
+                m["lost"] += 1
+                m["at"] = m["cam"] + m["v"]
+            m["path"].append([*m["at"], m["h"]])
+        men += [{"mine": False, "path": [0], "lost": 0, "v": np.zeros(2), "at": np.array([x + w / 2, y + h]), "h": h, "coat": coats[q]}
+                for q, (x, y, w, h) in enumerate(boxes) if q not in owned]
+        progress((i + 1) / n)
+    p.stdout.close()
+    p.kill()
+    p.wait()
+    out = []
+    for m in men:
+        if not m["mine"]:
+            continue
+        a = np.array(m["path"][:len(m["path"]) - m["lost"]]).reshape(-1, 3)       # not the guesses after it was last seen
+        if len(a) > 4:          # a box shakes by a pixel or two
+            pad = np.pad(a, ((2, 2), (0, 0)), mode="edge")
+            a = sum(c * pad[s:len(a) + s] for s, c in enumerate((0.1, 0.24, 0.32, 0.24, 0.1)))
+        out.append([[round(x / W, 5), round(y / H, 5), round(h / H, 5)] for x, y, h in a.tolist()])
+    return out
 
 
 def goal_area_frames(path, t, zone):
@@ -172,13 +308,33 @@ def goal_area_frames(path, t, zone):
     return np.frombuffer(raw[:k * 640 * 640 * 3], np.uint8).reshape(k, 640, 640, 3)
 
 
+def is_replay(path, t):
+    """True when the frame at `t` shows one of the REPLAY labels in models/replay."""
+    # ponytail: finds only labels it has a picture of, at the size they have on a 960x540 frame. For another
+    # broadcaster, add a grey PNG cut from such a frame.
+    raw = _pipe(["-ss", f"{t:.2f}", "-i", str(path), "-an", "-frames:v", "1", "-vf", "scale=960:540",
+                 "-pix_fmt", "gray", "-f", "rawvideo"]).communicate()[0]
+    if len(raw) < 960 * 540:
+        return False
+    frame = np.frombuffer(raw[:960 * 540], np.uint8).reshape(540, 960)
+    labels = [cv2.imdecode(np.fromfile(f, np.uint8), cv2.IMREAD_GRAYSCALE) for f in (MODEL.parent / "replay").glob("*.png")]
+    return any(cv2.matchTemplate(frame, x, cv2.TM_CCOEFF_NORMED).max() >= REPLAY_MATCH for x in labels)
+
+
+def drop_replays(path, found):
+    """Leaves out a replay when the moment it repeats, up to 30 s earlier, is suggested too."""
+    again = {m["t"] for m in found if is_replay(path, m["t"])}
+    live = [m["t"] for m in found if m["t"] not in again]
+    return [m for m in found if m["t"] not in again or not any(0 < m["t"] - t <= 30 for t in live)]
+
+
 def fit_weights(rows):
     """Small ridge logistic regression on your Y/N answers. None until there is enough."""
     if not rows:
         return None
     X = np.array([r[0] for r in rows], float)
     y = np.array([r[1] for r in rows], float)
-    if y.sum() < 8 or (1 - y).sum() < 8:
+    if y.sum() < ENOUGH or (1 - y).sum() < ENOUGH:
         return None
     X1 = np.c_[X, np.ones(len(X))]
     sw = np.where(y == 1, 0.5 / y.sum(), 0.5 / (1 - y).sum())
@@ -201,8 +357,14 @@ def final_score(feats, learned=None, weights=DEFAULT_WEIGHTS):
 
 def analyze(path, zones, learned=None, progress=lambda stage, frac: None):
     info = probe(path)
-    if not info["video"] or info["duration"] < 2:
+    if not info["video"] or not info["duration"]:
         raise RuntimeError("No readable video stream")
+    if info["duration"] < 2:
+        raise RuntimeError("Too short to search. Tag it by hand.")
+    # A half-copied file still claims its full length. Near the end is close enough: sound may run a little longer than the picture.
+    if not _pipe(["-ss", f"{info['duration'] * 0.9:.2f}", "-i", str(path), "-an", "-frames:v", "1", "-vf", "scale=16:16",
+                  "-f", "rawvideo"]).communicate()[0]:
+        raise RuntimeError("This file is not complete. Copy it again.")
     n = max(1, int(math.ceil(info["duration"] / STEP)))
     progress("Listening", 0)
     loud, whistle = audio_series(path, n) if info["audio"] else (np.zeros(n), np.zeros(n))
@@ -250,4 +412,4 @@ def analyze(path, zones, learned=None, progress=lambda stage, frac: None):
     if by_sound and info["duration"] >= 300 and len(found) >= limit:
         raise RuntimeError("The sound looks like music, so goals cannot be heard.")
     return {"duration": info["duration"], "curve": [round(float(v), 3) for v in curve],
-            "moments": sorted(found, key=lambda d: d["t"])}
+            "moments": sorted(drop_replays(path, found), key=lambda d: d["t"])}

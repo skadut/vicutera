@@ -13,7 +13,6 @@
 
 <p align="center">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-3b82f6?style=flat-square">
-  <img alt="Python 3.12 to 3.14" src="https://img.shields.io/badge/Python-3.12%20to%203.14-3b82f6?style=flat-square">
   <img alt="Works offline" src="https://img.shields.io/badge/works-offline-1b1c1d?style=flat-square">
   <img alt="Runs on the CPU" src="https://img.shields.io/badge/runs%20on-CPU-1b1c1d?style=flat-square">
   <img alt="Version 0.1" src="https://img.shields.io/badge/version-0.1-1b1c1d?style=flat-square">
@@ -75,7 +74,7 @@ After 8 kept and 8 rejected suggestions, it starts scoring new ones by your answ
 <td width="50%" valign="top">
 
 ### <img src="static/icons/moment.svg" width="26" alt=""> One folder, one project
-Every folder saves itself as you work. Switch to another one and come back: tags, trims, notes and edits are where you left them.
+Every folder saves itself as you work. Switch to another one and come back: tags, trims, notes and edits are where you left them, also after you rename the folder.
 
 </td>
 </tr>
@@ -83,11 +82,13 @@ Every folder saves itself as you work. Switch to another one and come back: tags
 
 **Write a note on any moment.** Press `T` and type what you want to remember: who started it, what went wrong, what to show the team. The note stays with the moment, shows in every list, and is never printed in the video.
 
+**Replays are left out.** When a recording shows a goal again with REPLAY on the picture, Vicutera skips the second one. It knows two such labels so far, and you can add the one your recordings use.
+
 <br>
 
 ## Trim to the tenth of a second
 
-Each type gets its own clip length: 5 seconds for a goal, 8 for a shot, 3 for a save, 4 for anything else. Change those defaults, or one clip at a time.
+Each type gets its own clip length: 5 seconds for a goal, 8 for a shot, 3 for a save, 4 for anything else. Change those defaults for a project, or change one clip at a time.
 
 Roll the mouse wheel to zoom from the whole match down to 2 seconds, then drag a coloured edge. The picture follows while you drag.
 
@@ -107,6 +108,18 @@ Press `D` on any moment. The picture freezes, and you draw arrows, circles or fr
   <img src="docs/images/drawing.webp" alt="Animated highlight: play stops as the ball goes in, a red circle and a yellow arrow appear for three seconds, then play goes on" width="100%">
   <br>
   <sub>A finished highlight, straight from the export, with the time in the recording in the corner.</sub>
+</p>
+
+<br>
+
+## Mark players who keep moving
+
+Choose **Player** in the same tool and click the players you want to talk about. Each one gets a ring at the feet, a name if you type one, and a line to the next player. Vicutera follows them through the video while the camera turns, so you can show a back line holding its shape or a run nobody tracked.
+
+<p align="center">
+  <img src="docs/images/players.webp" alt="Animated highlight: three players with rings at their feet, names above their heads and lines between them; the marks move with the players while the camera follows play" width="100%">
+  <br>
+  <sub>Straight from the export. Three clicks, three names.</sub>
 </p>
 
 <br>
@@ -152,6 +165,14 @@ Roll the mouse wheel until half a second fills the timeline, then drag an edge, 
 </tr>
 </table>
 
+**Show it again in slow motion.** Select a clip and press **Slow replay**. It plays a second time at half speed, right after itself.
+
+**Even sound, soft cuts.** Vicutera raises quiet recordings to the level of loud ones, so nobody has to reach for the volume between two matches. Tick **Fade to black between clips** for a softer change, and **Lower the music under cheers** to hear the crowd over the song.
+
+**Text on a clip.** Type a line such as `Kuning 2, Hitam 1` and it shows during the first 3 seconds of that clip.
+
+**Undo anything.** `Ctrl` + `Z` takes back a change in Edit, `Ctrl` + `Y` brings it again.
+
 Press `Space` to hear the whole reel with every sound before you export it.
 
 <br>
@@ -177,10 +198,13 @@ Press **Print** to put it on paper or save it as a PDF for the team.
 | **Separate clips** | One file per moment, named by match, time and type |
 | **A joined reel** | All kept moments in match order |
 | **An edited reel** | Your order, your music, one 1080p MP4 |
+| **A timeline file** | The edited reel as an XML file for Premiere or Resolve, made of your original videos |
 
 Clips and the joined reel come in **1080p** with exact cuts, or in **original quality**, copied without re-encoding. Original quality takes a fraction of the time, but a clip can start a few seconds early.
 
-Tick **Time in the recording** to show a small clock such as `12:34` in the corner. It is off unless you ask for it.
+Choose **Vertical, 9:16** for Reels, TikTok or a WhatsApp status. The whole picture stays visible, over a blurred copy of itself.
+
+Tick **Show the time in the recording** to show a small clock such as `12:34` in the corner. It is off unless you ask for it.
 
 Files go into a `highlights` folder next to your videos. The videos themselves are never changed.
 
@@ -190,7 +214,7 @@ Files go into a `highlights` folder next to your videos. The videos themselves a
 
 - Everything runs on `127.0.0.1`. Other devices on your network cannot open it.
 - Nothing is uploaded, and there is no tracking.
-- The internet is needed once, to install.
+- The setup file works without internet. Only the way with Python needs it, once.
 
 <br>
 
@@ -201,13 +225,15 @@ Measured on 8 real matches (114 minutes, moving camera, found by sound alone):
 | | |
 |---|---|
 | Goals suggested | 21 of 21 |
-| Suggestions in total | 44, so about half are replays or near misses you reject |
+| Suggestions in total | 23. It was 44 before replays were left out |
 | Time to check a 17-minute match | About 1 second, by sound |
 | Edited reel of 42 seconds, 8 clips and 2 sounds | 12 seconds to export |
 
 Times are from a laptop with an Intel Core Ultra 7 265U.
 
-**What it does not do:** it is not a camera, does not follow the ball or name players, and does not count passes or possession. The numbers in the report are the moments you kept. It only knows football. Recordings with music already over them hide the cheers, so those need tagging by hand.
+With a still camera and marked goals it has only been tried on 40 minutes of public footage, without a list of the goals to compare with. It found the crowded goalmouths, and it also suggested quiet play. Expect more to reject there.
+
+**What it does not do:** it is not a camera, does not follow the ball, does not know players by name, and does not count passes or possession. It follows the players you mark, for up to 10 seconds. The numbers in the report are the moments you kept. It only knows football. Recordings with music already over them hide the cheers, so those need tagging by hand.
 
 <br>
 
@@ -215,12 +241,13 @@ Times are from a laptop with an Intel Core Ultra 7 265U.
 
 You need Windows 10 or 11, 8 GB of memory and about 600 MB of disk space.
 
-1. Install Python 3.12, 3.13 or 3.14 from [python.org](https://www.python.org/downloads/).
-2. Download this repository and unzip it to a normal folder.
-3. Double-click `start.bat`. The first start installs what it needs, then your browser opens.
-4. Choose a folder of match videos and press **Find moments in all**.
+1. Run `Vicutera-Setup.exe`. It holds everything, so it needs no internet, no Python and no administrator.
+2. Choose how Vicutera opens: in its own window, or in your web browser.
+3. Choose a folder of match videos and press **Find moments in all**.
 
-Press **Exit** at the top of the page when you are done.
+Close the window when you are done, or press **Exit** at the top of the page in the browser.
+
+**No setup file at hand?** Install Python 3.12, 3.13 or 3.14 from [python.org](https://www.python.org/downloads/), download this repository, unzip it and double-click `start.bat`. Vicutera then runs in your browser. `build.bat` makes the setup file; the [guide](docs/GUIDE.md#13-development) says how.
 
 <br>
 

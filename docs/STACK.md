@@ -1,6 +1,6 @@
 # Tech stack
 
-Vicutera is a browser UI on a small Python server. Both run directly on Windows, on the CPU, and nothing is uploaded.
+Vicutera is a web page on a small Python server, shown in its own window or in the browser. Both run directly on Windows, on the CPU, and nothing is uploaded.
 
 ## Components
 
@@ -16,13 +16,15 @@ Vicutera is a browser UI on a small Python server. Both run directly on Windows,
 | Sound analysis | NumPy on 16 kHz mono audio | 2.5.5 | Loudness jumps and whistle tones need no model |
 | Learning | Logistic regression in NumPy | 2.5.5 | Works from about 16 answers, retrains instantly |
 | Storage | SQLite (Python standard library) | built in | One local file, no database service |
+| Own window | pywebview on Microsoft WebView2 | 6.2.1 | Shows the same page. WebView2 is already part of Windows, so no browser is packed |
+| Setup file | PyInstaller, then Inno Setup | 6.22.3 / 6 | Packs Python and all libraries; installs for one user without an administrator |
 
 ## Why not the alternatives
 
 | Alternative | Reason to skip it now |
 |---|---|
 | Docker on Windows | Reading Windows folders through a mount is slow, and there is no GPU to justify the setup |
-| Electron or Tauri | Same speed for cutting and AI, with more to build. The UI can be wrapped later |
+| Electron or Tauri | Same speed for cutting and AI. Both would still need the Python part packed beside them |
 | Ultralytics YOLO | Good, but AGPL-3.0 and pulls in PyTorch. YOLOX is Apache-2.0 |
 | OSL-ActionSpotting | Aimed at training and evaluation on broadcast footage; heavy without a GPU |
 | YAMNet or PANNs for sound | Could separate cheering from shouting. Add in phase 4 if loudness alone gives false alarms |
@@ -35,7 +37,7 @@ Vicutera is a browser UI on a small Python server. Both run directly on Windows,
 | Memory | 8 GB |
 | GPU | None |
 | Disk | About 600 MB for the app, plus your clips |
-| Internet | Only for the first install |
+| Internet | None with the setup file. Only for the first install with Python |
 
 ## Measured speed
 
@@ -51,4 +53,5 @@ Without goal boxes only the sound is analysed. A real 13-minute 1080p match took
 | FastAPI, ONNX Runtime | MIT |
 | OpenCV | Apache-2.0 |
 | Sofia Sans, Sofia Sans Semi Condensed | SIL Open Font License |
-| FFmpeg build with x264 | GPL. Fine for private use; check it before distributing the app |
+| pywebview | BSD-3-Clause |
+| FFmpeg build with x264 | GPL. Fine for private use; check it before distributing the app or its setup file |

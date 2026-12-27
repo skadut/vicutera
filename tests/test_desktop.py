@@ -1,4 +1,4 @@
-"""Run by build.bat, after PyInstaller: python tests/test_desktop.py. Drives dist/Vicutera/Vicutera.exe with a temporary data folder."""
+"""Run by build.bat, after PyInstaller: python tests/test_desktop.py. Drives build/Vicutera/Vicutera.exe with a temporary data folder."""
 import json
 import os
 import shutil
@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).parent
-EXE = HERE.parent / "dist" / "Vicutera" / "Vicutera.exe"
+EXE = HERE.parent / "build" / "Vicutera" / "Vicutera.exe"
 TMP = Path(tempfile.mkdtemp(prefix="vicutera-exe-"))
 ENV = {**os.environ, "VICUTERA_DATA": str(TMP / "data"), "VICUTERA_QUIET": "1"}
 

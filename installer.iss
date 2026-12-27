@@ -3,7 +3,7 @@
 AppId={{6E1F3B0C-6C0B-4B53-9C6A-2F6A1D8E7C41}
 AppName=Vicutera
 AppVersion=0.2.0
-AppPublisher=Vicutera
+AppPublisher=skadut
 DefaultDirName={localappdata}\Programs\Vicutera
 DisableProgramGroupPage=yes
 DisableDirPage=no
@@ -32,7 +32,7 @@ Name: desktopicon; Description: "Put an icon on the desktop"; GroupDescription: 
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "dist\Vicutera\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "build\Vicutera\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Vicutera"; Filename: "{app}\Vicutera.exe"; Tasks: window

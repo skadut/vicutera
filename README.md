@@ -241,13 +241,13 @@ With a still camera and marked goals it has only been tried on 40 minutes of pub
 
 You need Windows 10 or 11, 8 GB of memory and about 600 MB of disk space.
 
-1. Run `Vicutera-Setup.exe`. It holds everything, so it needs no internet, no Python and no administrator.
+1. Download `Vicutera-Setup.exe` from the [latest release](https://github.com/skadut/vicutera/releases/latest) and run it. It holds everything, so installing needs no internet, no Python and no administrator.
 2. Choose how Vicutera opens: in its own window, or in your web browser.
 3. Choose a folder of match videos and press **Find moments in all**.
 
 Close the window when you are done, or press **Exit** at the top of the page in the browser.
 
-**No setup file at hand?** Install Python 3.12, 3.13 or 3.14 from [python.org](https://www.python.org/downloads/), download this repository, unzip it and double-click `start.bat`. Vicutera then runs in your browser. `build.bat` makes the setup file; the [guide](docs/GUIDE.md#13-development) says how.
+**Prefer to run it from the code?** Install Python 3.12, 3.13 or 3.14 from [python.org](https://www.python.org/downloads/), download this repository, unzip it and double-click `start.bat`. Vicutera then runs in your browser. `build.bat` makes the setup file; the [guide](docs/GUIDE.md#13-development) says how.
 
 <br>
 

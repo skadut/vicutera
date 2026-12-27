@@ -31,7 +31,7 @@ Vicutera finds key moments in football videos, lets you confirm each one with a 
 
 **You need:** Windows 10 or 11, 8 GB of memory and about 600 MB of disk space.
 
-**With the setup file.** Run `Vicutera-Setup.exe`. It needs no internet, no Python and no administrator. Setup asks how Vicutera should open:
+**With the setup file.** Download `Vicutera-Setup.exe` from the [latest release](https://github.com/skadut/vicutera/releases/latest) and run it. Installing needs no internet, no Python and no administrator. Setup asks how Vicutera should open:
 
 | Choice | What you get |
 |---|---|

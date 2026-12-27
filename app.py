@@ -42,6 +42,7 @@ DEFAULT_LENGTHS = {"goal": 5, "shot": 8, "save": 3, "moment": 4}   # seconds
 SHAPES, INKS = {"arrow", "circle", "pen", "player"}, {"white", "yellow", "red", "cyan"}      # what can be drawn on a frozen picture
 SLOW = 0.5                                                        # speed of a slow replay
 FADE = 2                                                          # seconds a sound takes to fade out
+MAX_FOLLOW = 20                                                   # seconds marks follow a player, as long as the longest clip
 DIP = 0.25                                                        # seconds to fade to black, and again to come back
 SAY = 3                                                           # seconds the text of a clip is shown
 # Music under a cheer. Measured on 8 matches at LOUD: play is near -25 dB, goals peak at -14 to -17, so the limit of -24 dB leaves
@@ -56,6 +57,7 @@ jobs, export = queue.Queue(), {"state": "idle", "done": 0, "total": 0, "message"
 progress = {}
 export_lock, preview_lock, sound_lock, follow_lock = (threading.Lock() for _ in range(4))
 following = [None]           # how far the search for marked players is, 0 to 1
+follow_job = [0]             # a new search ends the one before it, whose drawing was closed
 
 
 @contextmanager
@@ -388,13 +390,13 @@ def video_file(vid: int, preview: int = 0):
 
 @app.get("/api/video/{vid}/thumb")
 def thumb(vid: int, t: float, big: int = 0):
-    """One small frame for the timeline filmstrip, or a bigger one for the report."""
+    """One small frame for the timeline filmstrip, or a bigger one for the report and the export window."""
     if not math.isfinite(t) or t < 0:
         raise HTTPException(400, "Bad time")
     with db() as c:
         v = video_or_404(c, vid)
     r = subprocess.run([az.FFMPEG, "-loglevel", "error", "-nostdin", "-ss", f"{t:.2f}", "-i", v["path"], "-map", "0:v:0",
-                        "-frames:v", "1", "-vf", f"scale={480 if big else 160}:-2", "-f", "image2", "-c:v", "mjpeg", "pipe:1"], capture_output=True)
+                        "-frames:v", "1", "-vf", f"scale={960 if big else 160}:-2", "-f", "image2", "-c:v", "mjpeg", "pipe:1"], capture_output=True)
     if r.returncode or not r.stdout:
         raise HTTPException(404, "No frame at that time")
     return Response(r.stdout, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
@@ -504,13 +506,14 @@ def read_drawing(d):
                 new["name"] = str(s.get("name", "")).strip()[:24]
                 new["path"] = [[round(min(2.0, max(-1.0, float(v))), 5) for v in (x, y, h)] for x, y, h in s["path"]]
         png = read_png(d["png"], 1920, 1080)
-        good = (num(d["t"]) is not None and d["t"] >= 0 and d["hold"] in range(0 if all(s["k"] == "player" for s in shapes) else 1, 11)
-                and 1 <= len(shapes) <= 100 and all(s["k"] in SHAPES and s["c"] in INKS and (1 <= len(s["path"]) <= 10 * az.TRACK + 1 if s["k"] == "player" else 2 <= len(s["p"]) <= 5000) for s in shapes))
+        follow = num(d.get("follow", 0))
+        good = (num(d["t"]) is not None and d["t"] >= 0 and follow is not None and 0 <= follow <= MAX_FOLLOW and d["hold"] in range(0 if all(s["k"] == "player" for s in shapes) else 1, 11)
+                and 1 <= len(shapes) <= 100 and all(s["k"] in SHAPES and s["c"] in INKS and (1 <= len(s["path"]) <= MAX_FOLLOW * az.TRACK + 1 if s["k"] == "player" else 2 <= len(s["p"]) <= 5000) for s in shapes))
     except (KeyError, TypeError, ValueError, cv2.error):
         good = False
     if not good:
         raise HTTPException(400, "This drawing could not be read")
-    return json.dumps({"t": num(d["t"]), "hold": int(d["hold"]), "link": bool(d.get("link")), "shapes": shapes}), png
+    return json.dumps({"t": num(d["t"]), "hold": int(d["hold"]), "link": bool(d.get("link")), "follow": follow, "shapes": shapes}), png
 
 
 def retime_sounds(c, m, new):
@@ -563,10 +566,10 @@ def edit_moment(mid: int, b: dict = Body(...)):
 
 @app.post("/api/video/{vid}/follow")
 def follow_players(vid: int, b: dict = Body(...)):
-    """Where the players at `points` are from second `t` on, for `seconds`. 0 seconds only finds who stands there."""
+    """Where the players at `points` are from second `t` on, for `seconds`. 0 seconds only finds who stands there, and without points everyone in the picture."""
     try:
         t, n, points = num(b["t"]), num(b["seconds"]), [(float(x), float(y)) for x, y in b["points"]]
-        good = t is not None and t >= 0 and n is not None and 0 <= n <= 10 and 1 <= len(points) <= 6 and all(0 <= v <= 1 for p in points for v in p)
+        good = t is not None and t >= 0 and n is not None and 0 <= n <= MAX_FOLLOW and (0 if n == 0 else 1) <= len(points) <= 6 and all(0 <= v <= 1 for p in points for v in p)
     except (KeyError, TypeError, ValueError):
         good = False
     if not good:
@@ -575,10 +578,15 @@ def follow_players(vid: int, b: dict = Body(...)):
         path = video_or_404(c, vid)["path"]
     if not Path(path).exists():
         raise HTTPException(404, GONE)
+    follow_job[0] += 1
+    job = follow_job[0]
+    def stop(f):
+        following[0] = round(f, 2)
+        return job != follow_job[0]
     with follow_lock:
         try:
             following[0] = 0
-            return {"paths": az.follow(path, t, n, points, lambda f: following.__setitem__(0, round(f, 2)))}
+            return {"paths": az.follow(path, t, n, points, stop)}
         finally:
             following[0] = None
 

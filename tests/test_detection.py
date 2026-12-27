@@ -35,4 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # Following a player: found by a click, kept for 3 seconds of running, and nobody where nobody is
 there, nobody = az.follow(HERE / "sample-match.mp4", 20, 3, [(0.27, 0.53), (0.5, 0.02)])
 assert len(there) >= 25 and not nobody and abs(there[0][0] - 0.27) < 0.01 and abs(there[-1][1] - 0.469) < 0.03, (len(there), there[-1:], nobody)
+everyone = az.follow(HERE / "sample-match.mp4", 20, 0, [])
+assert any(abs(p[0][0] - 0.27) < 0.02 and abs(p[0][1] - there[0][1]) < 0.02 for p in everyone), everyone      # without a click: all who are there
+assert len(az.follow(HERE / "sample-match.mp4", 20, 3, [(0.27, 0.53)], lambda f: f > 0.5)[0]) < 20       # a search that is no longer needed ends
 print(f"PASS in {time.time() - t0:.1f}s for {r['duration']:.0f}s of video")

@@ -1,6 +1,6 @@
 # Vicutera build specification
 
-Version 0.1, 23 December 2026. Private, local football highlight cutter.
+Version 0.2, 27 December 2026. Private, local football highlight cutter.
 
 ## 1. Purpose
 
@@ -20,7 +20,7 @@ You have many match videos of about 10 minutes each. Vicutera finds likely key m
 4. Press **Find moments in all**. Videos are processed one after another.
 5. Review: `Y` keeps, `N` rejects, `G` `S` `V` `M` keep it as goal, shot, save or moment.
 6. Tag anything the app missed with the same keys.
-7. Set a clip's length on its row in Moments, or trim it: zoom the timeline with the mouse wheel, then drag its coloured ends.
+7. Set a clip's length on its card above Moments, or trim it: zoom the timeline with the mouse wheel, then drag its coloured ends.
 8. Optional: write a note on a moment (`T`), or draw on a frozen picture of it or mark players that it then follows (`D`). In **Edit**, reorder, hide or trim the kept clips, add music or other sounds, and separate a clip's own sound to edit it alone.
 9. Export separate clips, one joined reel, the edited reel, or all of them, into a `highlights` folder beside the videos.
 
@@ -48,7 +48,7 @@ FFmpeg decode -> sound + motion -> candidates -> YOLOX check -> score
 | `build.bat`, `installer.iss` | PyInstaller, a test of the result, then Inno Setup |
 | `analyze.py` | Detection and following of players; no web or database code |
 | `static/index.html` | The page: markup, style and script |
-| `static/fonts/`, `static/icons/` | Sofia Sans and Sofia Sans Semi Condensed (OFL), the four type icons, and the icons of Cut, Edit and sound |
+| `static/fonts/`, `static/icons/` | Sofia Sans, Semi Condensed and Extra Condensed (OFL), the four type icons, and the icons of Cut, Edit and sound |
 | `static/logo.svg` | The logo, used by the app and the README |
 | `README.md`, `docs/GUIDE.md` | Feature page, and the full manual with technical reference |
 | `models/yolox_s.onnx` | Object detector |
@@ -118,7 +118,7 @@ Checked on 24 December 2026 against the scoreboard in every match, with unchange
 
 ## Following players
 
-`follow` in `analyze.py` answers where up to 6 marked people are, 10 times per second (`TRACK`), for up to 10 seconds. It is used for drawings only and has no part in detection.
+`follow` in `analyze.py` answers where up to 6 marked people are, 10 times per second (`TRACK`), for up to 20 seconds. It is used for drawings only and has no part in detection.
 
 | Step | Method |
 |---|---|
@@ -126,16 +126,20 @@ Checked on 24 December 2026 against the scoreboard in every match, with unchange
 | Camera | Optical flow of grass and lines between two looks, fitted with RANSAC. No fit means a cut to another picture, and everything ends there |
 | Match | Place after camera movement and own speed, height, and shirt colours |
 | Neighbours | Unmarked people close by are followed too, so each body has one owner and a mark does not jump to it |
-| Lost | Up to 1 s hidden is bridged. After that the mark ends |
+| Lost | Up to 1 s hidden is bridged. After that the mark ends, and the page asks for a new click one second later (`askLost`). The path between is filled with height 0, which draws nothing |
+| Everyone | With no points and 0 seconds: one picture in squares of 640 px, then of 1080 px for players close to the camera. About 1 s for 3 to 16 people in six pictures; two of 16 were on a wall behind the pitch |
+| Stop | A new request ends the one before it, so closing the drawing leaves nothing running |
 
 Checked by eye on 27 December 2026 with 4 or 5 marks over 5 s in four scenes: GAME 4 at 60 s and 112 s, GAME 6 at 85 s, MATCH 5 at 200 s. Every mark was on its player in every sampled picture, until the player left the picture, was hidden for over a second, or the recording cut to a replay. Each took 14 to 24 s. A crowded goalmouth is harder and was not part of it.
 
 ## Screen and timeline
 
-- Always dark, in neutral charcoal. Matches on the left, player in the middle, moments on the right, timeline along the bottom.
+- Always dark, in neutral charcoal. Matches on the left, player in the middle, the selected moment on a card above the list of moments on the right, timeline along the bottom. The card holds everything about one moment: length, note, Reject and Keep. Its outline has the colour of the type, and the card fills with it when the moment is kept.
+- Every button is a key: it has a height, goes down when pressed and stays down while it is on. Only the face moves; the box of a key never changes size.
+- Each match in the list has one mark per moment in time order, filled when kept and outlined when still to review. They come from `GET /api/report` and the counts in `GET /api/state`; for the open match, from its own moments.
 - Play and Export are chalk. Each type has one colour: Goal yellow, Shot orange, Save blue, Moment purple. Green means kept, and nothing else.
-- Fonts are Sofia Sans and Sofia Sans Semi Condensed, self-hosted. No build step and no outside request.
-- A match named `GAME 2 KUNING VS HITAM` shows as "Kuning vs Hitam", with a two-colour kit chip and "Game 2: 4 to review, 1 kept".
+- Fonts are Sofia Sans, Semi Condensed for the interface and Extra Condensed for clocks, counts and card titles, self-hosted. No build step and no outside request.
+- A match named `GAME 2 KUNING VS HITAM` shows as "Kuning vs Hitam", with the two kit colours on the edge of its row and "Game 2, 4 to review".
 - Panes are sized by the window, never by their content, so nothing moves when text or state changes. Keep it that way.
 - The wheel zooms the timeline at the cursor, from the whole match to 2 seconds. `Shift` + wheel moves it. `+` and `-` zoom, and `Z` switches between the clip and the whole match. There is no zoom slider. A clip end held at the edge scrolls the timeline.
 - Trim by dragging the coloured ends of the selected clip. The clip start and end fields can also be typed.
@@ -147,7 +151,7 @@ Measured in Chrome on 24 December 2026, 1080p at 60 fps: about 10 pictures per s
 
 ## Edit tab
 
-- Same grid as Cut: sounds on the left, preview in the middle, the reel on the right, its timeline along the bottom. It holds every kept moment of the folder. Trimming a clip here changes the moment, so Cut shows the same edges. Everything else about a moment is changed in Cut.
+- Same grid as Cut: sounds on the left, preview in the middle, the reel on the right under a card for the selected clip (text, Earlier, Later, Hide), its timeline along the bottom. It holds every kept moment of the folder. Trimming a clip here changes the moment, so Cut shows the same edges. Everything else about a moment is changed in Cut.
 - Depth has one meaning: what can be pressed is raised, what holds a choice or a time is sunk, and each panel is a card on a darker base. Added sounds are grey, since each type owns a colour; a separated sound has the colour of its clip.
 - The preview plays the source videos directly. Two players take turns: one shows the clip, the other waits at the start of the next. Sounds follow the picture and pause while it loads. Small drift is corrected with a playback rate of up to 4% more or less, and a sound that is 0.25 s off jumps. Only sounds near the playhead have a player. The export is exact. Measured: 30.3 s for a 30 s reel of 6 clips from 4 videos.
 - A sound plays for `min(len, dur - skip, reel length - at)` seconds. `spot` in `static/index.html` and `placed_sounds` in `app.py` must keep the same rule, and the same 2 second fade.
@@ -163,7 +167,7 @@ Measured in Chrome on 24 December 2026, 1080p at 60 fps: about 10 pictures per s
 
 ## Notes
 
-Each moment has one note of up to 500 characters, edited under the Moments list in Cut and shown in both lists. It saves 0.6 s after typing stops and when the field is left. A suggestion with a note is not replaced when detection runs again. Letter shortcuts do nothing while typing.
+Each moment has one note of up to 500 characters, edited on the card of the moment in Cut and shown in both lists. It saves 0.6 s after typing stops and when the field is left. A suggestion with a note is not replaced when detection runs again. Letter shortcuts do nothing while typing.
 
 ## Drawings
 
@@ -173,7 +177,7 @@ Each moment has one note of up to 500 characters, edited under the Moments list 
 - The clip's sound is silent during the freeze. Added sounds play on.
 - The page paints the PNG that the export lays over the video, so the preview and the file look the same.
 - In an original-quality export, a clip with a drawing is still encoded in 1080p.
-- **Players** are shapes `{k: 'player', c, name, p, path}`; `path` holds `[x, y, height]` per tenth of a second from the drawn picture on, and `link` joins them. The video stands still for the hold, if any, with everything drawn; then arrows and circles go and the marks move along. `moving` in `app.py` and `moves` in `static/index.html` must agree on how long.
+- **Players** are shapes `{k: 'player', c, name, p, path}`; `path` holds `[x, y, height]` per tenth of a second from the drawn picture on, with height 0 while out of sight. `link` joins them, and `follow` is the time that was asked for. The video stands still for the hold, if any, with everything drawn; then arrows and circles go and the marks move along. `moving` in `app.py` and `moves` in `static/index.html` must agree on how long.
 - The page paints the moving marks as one 1920x1080 PNG per frame at 30 fps and sends them after saving. The server keeps them as `data/moving-<moment id>.mkv` and lays that over the clip. A file that no longer has a drawing is removed at the next start.
 - Paths are sampled from `fps=30`, the same frames as the export. Sampling at 10 fps directly put the rings ahead of the feet in fast pans.
 - Marks do not show in a slow replay.
@@ -190,11 +194,11 @@ Each moment has one note of up to 500 characters, edited under the Moments list 
 
 ## Report tab
 
-Kept moments of the folder, and suggestions with a note or a drawing. Counts per match hold kept moments only. Search needs every typed word to be in the note, file name, type or time. The print version is the same page with print styles: dark on white, no controls. Notes are never put on a video; an export adds text only when asked: the time in the recording, or what was typed as text on a clip.
+Kept moments of the folder, and suggestions with a note or a drawing. Counts per match hold kept moments only. Each match has a strip with its kept moments at their time; all strips share one scale, the longest match. Search needs every typed word to be in the note, file name, type or time. The print version is the same page with print styles: dark on white, no controls. Notes are never put on a video; an export adds text only when asked: the time in the recording, or what was typed as text on a clip.
 
 ## Export window
 
-Choices on the left, their result on the right: a real frame of the first clip in the chosen shape, the number of clips, their total length and the files. The counts come from `GET /api/report`, asked for after pending changes are saved. A type with nothing kept is dimmed. Export is off, with the reason shown, when nothing would come out. The result of the last export shows until a choice changes or the window is opened again. In Edit only the right side is shown.
+Choices on the left, their result on the right: a real frame of the first clip in the chosen shape, a strip of the clips in order, their number, their total length and the files. While an export runs, finished clips are filled, the others outlined, and the picture is that of the clip being cut. The counts come from `GET /api/report`, asked for after pending changes are saved. A type with nothing kept is dimmed. Export is off, with the reason shown, when nothing would come out. The result of the last export shows until a choice changes or the window is opened again. In Edit only the right side is shown.
 
 ## Clip length
 
@@ -204,7 +208,7 @@ The first of these that is set: edges trimmed by hand, the moment's own length, 
 |---|---|
 | Default auto lengths | Goal 5, Shot 8, Save 3, Moment 4 seconds |
 | Auto length range | 1 to 20 s, whole seconds, one set per folder, set with **Auto lengths** beside **Zoom to clip** |
-| Own length range | 0.5 to 20 s, decimals allowed, set on the selected row in Moments; **Reset** returns to the auto length |
+| Own length range | 0.5 to 20 s, decimals allowed, set on the card of the selected moment; **Reset** returns to the auto length |
 | Shortest clip | 0.5 s |
 | Placement | 60% before the tag, 40% after, shifted to stay inside the video |
 
@@ -249,7 +253,7 @@ An older database is upgraded at first start: the `len`, `note`, `draw`, `png`, 
 | `POST /api/video/{id}/preview` | Make a playable copy when the browser cannot play the original |
 | `POST /api/video/{id}/zones` | Save goal boxes; scope is `video` or `folder` |
 | `POST /api/analyze` | Queue videos by id |
-| `POST /api/video/{id}/follow` | Follow people from `{t, seconds, points}`; 0 seconds only finds them. One at a time |
+| `POST /api/video/{id}/follow` | Follow people from `{t, seconds, points}`; 0 seconds only finds them, and with no points everyone. One at a time, the newest wins |
 | `POST /api/moment/{id}/moving` | Raw PNG pictures of the marks that move, 30 per second |
 | `POST /api/video/{id}/moment` | Add a manual tag |
 | `PATCH /api/moment/{id}` | Change `kind`, `status`, `note`, `draw` (null removes it), `len` (number, or null to reset), or `start` and `stop` together |
@@ -351,7 +355,7 @@ Tests 2 to 6 and 8 to 31 are automated in `tests\test_app.py`, which starts the 
 2. **Frontend:** keep one plain HTML file, or move to React, TypeScript, Vite and Zustand once the UI grows?
 3. **Export:** decided: separate clips have two modes. The default re-encodes for accurate cuts. "Original quality, much faster" stream-copies and cuts at keyframes. The joined reel is always re-encoded.
 
-4. **Design:** decided: the design handoff of 24 December 2026 is adopted, with three deliberate differences. The name stays Vicutera with its logo, the wheel zoom is kept, and the clip start and end fields stay editable.
+4. **Design:** decided: the design handoff of 24 December 2026 is adopted, with three deliberate differences. The name stays Vicutera with its logo, the wheel zoom is kept, and the clip start and end fields stay editable. On 27 December 2026 the look was made over after the Pencil design "UI baru, timeline tetap": keys with depth, a card for the selected moment, strips in Report and Export. The timeline, the data and the API stayed as they were.
 
 Decision 2 is unchanged. Recommendation: leave it as it is until the phase 2 gate passes.
 

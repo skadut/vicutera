@@ -15,13 +15,13 @@
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-3b82f6?style=flat-square">
   <img alt="Works offline" src="https://img.shields.io/badge/works-offline-1b1c1d?style=flat-square">
   <img alt="Runs on the CPU" src="https://img.shields.io/badge/runs%20on-CPU-1b1c1d?style=flat-square">
-  <img alt="Version 0.1" src="https://img.shields.io/badge/version-0.1-1b1c1d?style=flat-square">
+  <img alt="Version 0.2" src="https://img.shields.io/badge/version-0.2-1b1c1d?style=flat-square">
 </p>
 
 <p align="center">
   <img src="docs/images/demo.webp" alt="Animated demo: a suggestion is kept as a goal, gets a note and an arrow drawn on the frozen picture, plays in the Edit tab, and is found again by searching the Report" width="100%">
   <br>
-  <sub>25 seconds with Vicutera: keep a goal, write a note, draw on it, play the reel, find it again.</sub>
+  <sub>26 seconds with Vicutera: keep a goal, write a note, draw on it, play the reel, find it again.</sub>
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@
 Open a folder of match videos and press **Find moments in all**. Vicutera listens for cheers and whistles, suggests the moments worth a look, and jumps you from one to the next. You decide with one key.
 
 <p align="center">
-  <img src="docs/images/cut.jpg" alt="The Cut tab: two matches on the left, the ball in the net in the player with an arrow and a circle drawn on it, a list of moments with a note under it on the right, and the timeline below" width="100%">
+  <img src="docs/images/cut.jpg" alt="The Cut tab: two matches on the left with a small coloured mark for each moment, the ball in the net in the player with an arrow and a circle drawn on it, the chosen goal with its length, note and Keep key on the right above the list of moments, and the timeline below" width="100%">
   <br>
   <sub>The Cut tab, stopped on a goal that Vicutera found by its cheer, with its drawing and note.</sub>
 </p>
@@ -114,7 +114,7 @@ Press `D` on any moment. The picture freezes, and you draw arrows, circles or fr
 
 ## Mark players who keep moving
 
-Choose **Player** in the same tool and click the players you want to talk about. Each one gets a ring at the feet, a name if you type one, and a line to the next player. Vicutera follows them through the video while the camera turns, so you can show a back line holding its shape or a run nobody tracked.
+Choose **Player** in the same tool. Vicutera finds everyone in the picture and puts a thin ring around their feet; click the ones you want to talk about. Each gets a bright ring, a name if you type one, and a line to the next player. The marks then follow them through the video while the camera turns, so you can show a back line holding its shape or a run nobody tracked. If a player goes out of sight, click them again later and the mark goes on.
 
 <p align="center">
   <img src="docs/images/players.webp" alt="Animated highlight: three players with rings at their feet, names above their heads and lines between them; the marks move with the players while the camera follows play" width="100%">
@@ -129,7 +129,7 @@ Choose **Player** in the same tool and click the players you want to talk about.
 The **Edit** tab takes every highlight you kept and plays them as one video.
 
 <p align="center">
-  <img src="docs/images/edit.jpg" alt="The Edit tab: a song and two separated clip sounds with volume sliders on the left, the reel in the middle, five clips in order on the right, and clips above sounds on the timeline" width="100%">
+  <img src="docs/images/edit.jpg" alt="The Edit tab: a song and two separated clip sounds with volume sliders on the left, the reel in the middle, five clips in order on the right under the card for the chosen clip, and clips above sounds on the timeline" width="100%">
   <br>
   <sub>Five highlights from two matches, with a song under all of them. Both Coklat vs Kuning goals have their sound separated.</sub>
 </p>
@@ -179,10 +179,10 @@ Press `Space` to hear the whole reel with every sound before you export it.
 
 ## Look back at every match
 
-The **Report** tab puts every kept moment of the folder on one page: goals, shots and saves counted per match, with your notes and drawings.
+The **Report** tab puts every kept moment of the folder on one page: goals, shots and saves counted per match, a strip that shows when each one happened, and your notes and drawings.
 
 <p align="center">
-  <img src="docs/images/report.jpg" alt="The Report tab: a table of goals, shots, saves and moments per match on the left, and a list of moments with pictures and notes on the right" width="100%">
+  <img src="docs/images/report.jpg" alt="The Report tab: goals, shots, saves and moments counted for all matches on the left, a strip for each match with its moments in their place, and the moments with pictures and notes on the right" width="100%">
   <br>
   <sub>Search by note, match or type. Click a moment to open it.</sub>
 </p>
@@ -233,7 +233,7 @@ Times are from a laptop with an Intel Core Ultra 7 265U.
 
 With a still camera and marked goals it has only been tried on 40 minutes of public footage, without a list of the goals to compare with. It found the crowded goalmouths, and it also suggested quiet play. Expect more to reject there.
 
-**What it does not do:** it is not a camera, does not follow the ball, does not know players by name, and does not count passes or possession. It follows the players you mark, for up to 10 seconds. The numbers in the report are the moments you kept. It only knows football. Recordings with music already over them hide the cheers, so those need tagging by hand.
+**What it does not do:** it is not a camera, does not follow the ball, does not know players by name, and does not count passes or possession. It follows the players you mark, for up to 20 seconds per moment. The numbers in the report are the moments you kept. It only knows football. Recordings with music already over them hide the cheers, so those need tagging by hand.
 
 <br>
 

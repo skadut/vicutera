@@ -128,6 +128,8 @@ assert ok(f"/api/video/{va}/thumb?t=30", raw=True)[:2] == b"\xff\xd8"
 assert call(f"/api/video/{va}/thumb?t=nan")[0] == 400
 assert ok(f"/api/video/{va}/wave", raw=True)[1:4] == b"PNG"
 assert ok("/static/logo.svg", raw=True)
+version = (HERE.parent / "installer.iss").read_text("utf-8").split("AppVersion=")[1].split()[0]
+assert f"<small>{version}</small>".encode() in ok("/", raw=True)     # the page names the version that Setup installs
 assert call(f"/api/video/{vb}/wave")[0] == 404    # silent video
 assert call(f"/api/video/{va}/thumb?t=99999")[0] == 404
 
@@ -290,7 +292,13 @@ for hold in (0, 2):
     red = [bool(f[45, 78, 0] > 180 and f[45, 78, 1] < 90) for f in seen]
     assert abs(len(seen) - len(plain_pic) - 30 * hold) <= 1 and abs(red.index(True) - 60) <= 1, (hold, len(seen), red.index(True))
     assert abs(sum(red) - 31 - 30 * hold) <= 2, (hold, sum(red))
-assert call(f"/api/video/{loud['video_id']}/follow", {"t": 1, "seconds": 99, "points": [[.5, .5]]})[0] == 400
+follow = lambda **b: call(f"/api/video/{loud['video_id']}/follow", {"t": 1, "points": [[.5, .5]], **b})
+assert follow(seconds=99)[0] == follow(seconds=3, points=[])[0] == 400 and isinstance(follow(seconds=0, points=[])[1]["paths"], list)
+long = {**marks, "follow": 20, "shapes": [{**man, "path": [[.5, .5, .1]] * 50 + [[0, 0, 0]] * 20 + [[.6, .5, .1]] * 131}]}      # out of sight for 2 s, then marked again
+ok(f"/api/moment/{loud['id']}", {"draw": long}, "PATCH")
+kept = next(m for m in ok(f"/api/video/{loud['video_id']}")["moments"] if m["id"] == loud["id"])["draw"]
+assert kept["follow"] == 20 and len(kept["shapes"][0]["path"]) == 201 and kept["shapes"][0]["path"][60] == [0, 0, 0], kept["follow"]
+assert call(f"/api/moment/{loud['id']}", {"draw": {**marks, "follow": 21}}, "PATCH")[0] == 400
 ok(f"/api/moment/{loud['id']}", {"draw": None}, "PATCH")
 
 # Test 15: the time stamp shows only when asked for

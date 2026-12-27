@@ -2,7 +2,7 @@
 [Setup]
 AppId={{6E1F3B0C-6C0B-4B53-9C6A-2F6A1D8E7C41}
 AppName=Vicutera
-AppVersion=0.1.0
+AppVersion=0.2.0
 AppPublisher=Vicutera
 DefaultDirName={localappdata}\Programs\Vicutera
 DisableProgramGroupPage=yes

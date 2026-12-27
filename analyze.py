@@ -189,9 +189,10 @@ def _shirt(img, x, y, w, h):
     return cv2.normalize(cv2.calcHist([hsv], [0, 1, 2], None, [12, 4, 4], [0, 180, 0, 256, 0, 256]), None, 1, 0, cv2.NORM_L1)
 
 
-def follow(path, t, seconds, points, progress=lambda frac: None):
+def follow(path, t, seconds, points, stop=lambda frac: False):
     """Follows the players at `points` from second `t`. For each: [x, y of the feet, body height] every 1/TRACK s, as fractions of
-    the picture. The list ends early when the player is lost or the recording cuts to another picture, and is empty when nobody is there."""
+    the picture. The list ends early when the player is lost or the recording cuts to another picture, and is empty when nobody is there.
+    Without points: everyone in the picture. `stop` hears how far it is, and ends the search by answering True."""
     cap = cv2.VideoCapture(str(path))
     W, H = (int(cap.get(k)) for k in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
@@ -227,6 +228,13 @@ def follow(path, t, seconds, points, progress=lambda frac: None):
         grey = cv2.cvtColor(cv2.resize(img, (640, H * 640 // W), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         cam = _camera(small, grey) if i else None
         small, pairs = grey, []
+        if i == 0 and not points:       # squares that overlap by more than a body, then larger ones for players close to the camera
+            spots = []
+            for side in (640, 1080):
+                xs, ys = ([(size - side) * j / max(1, m - 1) + side / 2 for j in range(m)] if (m := math.ceil((size - side * 0.2) / (side * 0.8))) > 1 else [size / 2] for size in (W, H))
+                spots += [(x, y, side) for y in ys for x in xs]
+            men = [{"mine": True, "path": [[x + w / 2, y + h, h]], "lost": 0} for x, y, w, h in people(img, spots)]
+            break
         if i == 0:
             for x, y in points:         # the click may be on the body or at the feet
                 x, y, best = x * W, y * H, None
@@ -278,7 +286,8 @@ def follow(path, t, seconds, points, progress=lambda frac: None):
             m["path"].append([*m["at"], m["h"]])
         men += [{"mine": False, "path": [0], "lost": 0, "v": np.zeros(2), "at": np.array([x + w / 2, y + h]), "h": h, "coat": coats[q]}
                 for q, (x, y, w, h) in enumerate(boxes) if q not in owned]
-        progress((i + 1) / n)
+        if stop((i + 1) / n):
+            break
     p.stdout.close()
     p.kill()
     p.wait()
